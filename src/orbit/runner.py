@@ -1,0 +1,534 @@
+"""子进程沙箱调度引擎、浏览器并发=1互斥队列、APScheduler 与 SSE 实时总线。"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import random
+import secrets
+import shutil
+import sys
+import time
+from collections.abc import AsyncIterator
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import httpx
+import psutil
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from apscheduler.triggers.cron import CronTrigger
+
+from orbit_sdk.context import SessionStore
+from orbit_sdk.solvers import qr_login_115_finish, qr_login_115_poll, qr_login_115_start
+
+from .config import OrbitConfig
+from .db import OrbitDB, now_str
+from .notify import NotificationService
+from .plugins import PluginRegistry
+
+CST = timezone(timedelta(hours=8))
+
+
+class EventBus:
+    """轻量进程内 SSE 事件广播总线。"""
+
+    def __init__(self) -> None:
+        self._subs: set[asyncio.Queue[dict[str, Any]]] = set()
+
+    def publish(self, event: str, data: dict[str, Any]) -> None:
+        msg = {"event": event, "data": data, "ts": now_str()}
+        for q in list(self._subs):
+            try:
+                q.put_nowait(msg)
+            except asyncio.QueueFull:
+                pass
+
+    async def subscribe(self) -> AsyncIterator[dict[str, Any]]:
+        q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=200)
+        self._subs.add(q)
+        try:
+            while True:
+                yield await q.get()
+        finally:
+            self._subs.discard(q)
+
+
+class OrbitEngine:
+    def __init__(
+        self,
+        *,
+        config: OrbitConfig,
+        db: OrbitDB,
+        plugins: PluginRegistry,
+        notifier: NotificationService,
+    ) -> None:
+        self.config = config
+        self.db = db
+        self.plugins = plugins
+        self.notifier = notifier
+        self.bus = EventBus()
+        self.scheduler = AsyncIOScheduler(timezone=config.timezone)
+        self._browser_sem = asyncio.Semaphore(config.browser_max_concurrency)
+        self._active_browser: dict[str, Any] | None = None
+        self._queued_browsers: list[dict[str, str]] = []
+        self._running_jobs: set[str] = set()
+        self._qr_sessions: dict[str, dict[str, Any]] = {}
+        self._bg_tasks: set[asyncio.Task[Any]] = set()
+
+    def start(self) -> None:
+        self.sync_schedules()
+        if not self.scheduler.running:
+            self.scheduler.start()
+
+    def stop(self) -> None:
+        if self.scheduler.running:
+            self.scheduler.shutdown(wait=False)
+
+    def get_queue_snapshot(self) -> dict[str, Any]:
+        ab = self._active_browser
+        return {
+            "max_concurrency": self.config.browser_max_concurrency,
+            "active_job_id": ab["job_id"] if ab else None,
+            "active_job_name": ab["job_name"] if ab else None,
+            "active_engine": ab["engine"] if ab else None,
+            "active_started_at": ab["started_at"] if ab else None,
+            "queued_jobs": list(self._queued_browsers),
+        }
+
+    def get_host_memory(self) -> dict[str, int]:
+        vm = psutil.virtual_memory()
+        proc = psutil.Process(os.getpid())
+        return {
+            "used_mb": int(vm.used / (1024 * 1024)),
+            "total_mb": int(vm.total / (1024 * 1024)),
+            "orbit_mb": int(proc.memory_info().rss / (1024 * 1024)),
+        }
+
+    def get_next_run_map(self) -> dict[str, str]:
+        out: dict[str, str] = {}
+        if not self.scheduler.running:
+            return out
+        for sj in self.scheduler.get_jobs():
+            if sj.id.startswith("job:") and sj.next_run_time:
+                jid = sj.id[4:]
+                out[jid] = sj.next_run_time.strftime("%Y-%m-%d %H:%M:%S")
+        return out
+
+    def sync_schedules(self) -> None:
+        for sj in list(self.scheduler.get_jobs()):
+            if sj.id.startswith("job:") or sj.id == "system:daily_digest":
+                self.scheduler.remove_job(sj.id)
+
+        for job in self.db.list_jobs():
+            if not job["enabled"] or job.get("cooldown_reason"):
+                continue
+            try:
+                trigger = CronTrigger.from_crontab(job["cron"], timezone=self.config.timezone)
+                self.scheduler.add_job(
+                    self._scheduled_fire,
+                    trigger=trigger,
+                    id=f"job:{job['id']}",
+                    kwargs={"job_id": job["id"]},
+                    replace_existing=True,
+                    max_instances=1,
+                )
+            except Exception:
+                continue
+
+        # 注册每日合并晨报任务
+        notify_cfg = self.db.get_notifications_raw()
+        dg = notify_cfg["daily_digest"]
+        if dg["enabled"] and ":" in dg["time"]:
+            try:
+                hh, mm = dg["time"].split(":", 1)
+                self.scheduler.add_job(
+                    self._run_daily_digest,
+                    trigger=CronTrigger(hour=int(hh), minute=int(mm), timezone=self.config.timezone),
+                    id="system:daily_digest",
+                    replace_existing=True,
+                )
+            except Exception:
+                pass
+
+    async def _run_daily_digest(self) -> None:
+        await asyncio.to_thread(self.notifier.send_daily_digest, force=False)
+
+    async def _scheduled_fire(self, job_id: str) -> None:
+        job = self.db.get_job(job_id)
+        if not job or not job["enabled"] or job.get("cooldown_reason"):
+            return
+        delay_max = int(job.get("random_delay_sec") or 0)
+        if delay_max > 0:
+            await asyncio.sleep(random.randint(0, delay_max))
+        self.trigger_job(job_id, trigger="cron")
+
+    def trigger_job(self, job_id: str, *, trigger: str = "manual") -> dict[str, Any]:
+        job = self.db.get_job(job_id)
+        if not job:
+            raise KeyError(f"未找到任务实例: {job_id}")
+        plugin = self.plugins.get(job["plugin_id"])
+        if not plugin:
+            raise KeyError(f"未找到插件模板: {job['plugin_id']}")
+        if job_id in self._running_jobs:
+            return {"run_id": job["latest_run_id"], "queued": True, "position": 0}
+
+        self._running_jobs.add(job_id)
+        run_id = self.db.create_run(job_id=job_id, trigger=trigger)
+        queued = False
+        pos = 0
+        if plugin.needs_browser and self._active_browser is not None:
+            queued = True
+            self._queued_browsers.append({"id": job_id, "name": job["name"]})
+            pos = len(self._queued_browsers)
+            self.bus.publish("queue_updated", self.get_queue_snapshot())
+
+        task = asyncio.create_task(self._execute_job(job_id, run_id, plugin.id))
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
+        return {"run_id": run_id, "queued": queued, "position": pos}
+
+    async def _execute_job(self, job_id: str, run_id: str, plugin_id: str) -> None:
+        t0 = time.monotonic()
+        logs: list[str] = []
+        job = self.db.get_job(job_id)
+        plugin = self.plugins.get(plugin_id)
+        if not job or not plugin:
+            self._running_jobs.discard(job_id)
+            return
+
+        acquired_browser = False
+        try:
+            if plugin.needs_browser:
+                await self._browser_sem.acquire()
+                acquired_browser = True
+                self._queued_browsers = [q for q in self._queued_browsers if q["id"] != job_id]
+                self._active_browser = {
+                    "job_id": job_id,
+                    "job_name": job["name"],
+                    "engine": plugin.default_engine,
+                    "started_at": datetime.now(tz=CST).isoformat(timespec="seconds"),
+                }
+                self.bus.publish("queue_updated", self.get_queue_snapshot())
+
+            self.bus.publish("run_started", {"job_id": job_id, "run_id": run_id})
+
+            proxy = self.db.get_proxy(job["proxy_id"]) or self.db.get_default_proxy()
+            secrets_map = self.db.get_job_secrets(job_id)
+            session_dir = self.config.sessions_dir / job_id
+            payload = {
+                "entry_path": str(plugin.entry_path),
+                "job_id": job_id,
+                "job_name": job["name"],
+                "plugin_id": plugin.id,
+                "run_id": run_id,
+                "config": job["config"],
+                "secrets": secrets_map,
+                "proxy_url": proxy["url"] or None,
+                "proxy_name": proxy["name"],
+                "session_dir": str(session_dir),
+                "screenshots_dir": str(self.config.screenshots_dir),
+                "default_engine": plugin.default_engine,
+            }
+
+            cmd = self._build_worker_cmd(plugin.extra_deps)
+            env = dict(os.environ)
+            src_root = str(Path(__file__).resolve().parents[1])
+            env["PYTHONPATH"] = src_root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+            env["PYTHONIOENCODING"] = "utf-8"
+
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                env=env,
+            )
+            assert proc.stdin and proc.stdout and proc.stderr
+            proc.stdin.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+            await proc.stdin.drain()
+            proc.stdin.close()
+
+            result_obj: dict[str, Any] | None = None
+
+            async def _read_stdout() -> None:
+                nonlocal result_obj
+                assert proc.stdout is not None
+                while True:
+                    raw_line = await proc.stdout.readline()
+                    if not raw_line:
+                        break
+                    text = raw_line.decode("utf-8", errors="replace").strip()
+                    if not text:
+                        continue
+                    try:
+                        evt = json.loads(text)
+                    except json.JSONDecodeError:
+                        logs.append(text)
+                        self.bus.publish("run_log", {"job_id": job_id, "run_id": run_id, "line": text})
+                        continue
+                    if evt.get("type") == "log":
+                        ln = str(evt.get("line") or "")
+                        logs.append(ln)
+                        self.bus.publish("run_log", {"job_id": job_id, "run_id": run_id, "line": ln})
+                    elif evt.get("type") == "result":
+                        result_obj = evt.get("result")
+
+            try:
+                await asyncio.wait_for(_read_stdout(), timeout=self.config.task_timeout_sec)
+                await asyncio.wait_for(proc.wait(), timeout=15)
+            except TimeoutError:
+                self._kill_process_tree(proc.pid)
+                logs.append(f"{now_str()[11:]} [ERROR] 任务执行超过 {self.config.task_timeout_sec}s，已强制终止子进程释放内存")
+                result_obj = {
+                    "status": "timeout",
+                    "summary": f"执行超过 {self.config.task_timeout_sec} 秒被强制中止",
+                    "screenshot": None,
+                    "cooldown": False,
+                }
+
+            stderr_bytes = await proc.stderr.read()
+            if stderr_bytes:
+                for line in stderr_bytes.decode("utf-8", errors="replace").strip().splitlines()[-8:]:
+                    logs.append(f"{now_str()[11:]} [STDERR] {line}")
+
+            if result_obj is None:
+                result_obj = {
+                    "status": "failed",
+                    "summary": f"子进程异常退出 (exit={proc.returncode})",
+                    "screenshot": None,
+                    "cooldown": False,
+                }
+
+            dur = round(time.monotonic() - t0, 2)
+            st = str(result_obj.get("status") or "failed")
+            summary = str(result_obj.get("summary") or "执行结束")
+            shot = str(result_obj.get("screenshot") or "")
+            cooldown_reason = summary if result_obj.get("cooldown") else None
+            slot_tag = result_obj.get("slot_tag")
+
+            notified = await asyncio.to_thread(
+                self.notifier.dispatch_run_notification,
+                job=job,
+                status=st,
+                summary=summary,
+                duration_sec=dur,
+                screenshot_path=shot,
+            )
+
+            self.db.finish_run(
+                run_id=run_id,
+                job_id=job_id,
+                status=st,
+                duration_sec=dur,
+                summary=summary,
+                logs=logs,
+                screenshot_path=shot,
+                cooldown_reason=cooldown_reason,
+                slot_tag=slot_tag,
+                notified=notified,
+            )
+            if cooldown_reason:
+                self.sync_schedules()
+            self.bus.publish("run_finished", {"job_id": job_id, "run_id": run_id, "status": st, "summary": summary})
+            self.bus.publish("job_updated", {"job_id": job_id})
+        finally:
+            self._running_jobs.discard(job_id)
+            if acquired_browser:
+                self._active_browser = None
+                self._browser_sem.release()
+                self.bus.publish("queue_updated", self.get_queue_snapshot())
+
+    def _build_worker_cmd(self, extra_deps: list[str]) -> list[str]:
+        if extra_deps and shutil.which("uv"):
+            cmd = ["uv", "run", "--no-project", "--cache-dir", str(self.config.uv_cache_dir)]
+            for dep in extra_deps:
+                cmd.extend(["--with", dep])
+            cmd.extend(["python", "-m", "orbit.worker_entry"])
+            return cmd
+        return [sys.executable, "-m", "orbit.worker_entry"]
+
+    @staticmethod
+    def _kill_process_tree(pid: int) -> None:
+        try:
+            parent = psutil.Process(pid)
+            for child in parent.children(recursive=True):
+                try:
+                    child.kill()
+                except Exception:
+                    pass
+            parent.kill()
+        except Exception:
+            pass
+
+    # ---------- Proxy Connectivity Probe ----------
+    async def probe_proxy(self, proxy_id: str) -> dict[str, Any]:
+        px = self.db.get_proxy(proxy_id)
+        if not px:
+            raise KeyError("未找到指定代理")
+        url = px["url"] or None
+
+        def _do_probe() -> tuple[int | None, str, str, str]:
+            t0 = time.monotonic()
+            try:
+                with httpx.Client(proxy=url, timeout=12.0, follow_redirects=True) as client:
+                    r = client.get("https://ipwho.is/")
+                    ms = int((time.monotonic() - t0) * 1000)
+                    if r.status_code == 200:
+                        d = r.json()
+                        ip = str(d.get("ip") or "")
+                        loc = " · ".join(x for x in (d.get("country"), d.get("city")) if x)
+                        if ip:
+                            return ms, ip, loc or "连通正常", "ok"
+                    r2 = client.get("https://api.ipify.org?format=json")
+                    ms = int((time.monotonic() - t0) * 1000)
+                    if r2.status_code == 200:
+                        return ms, str(r2.json().get("ip") or ""), "连通正常", "ok"
+                    return ms, "", f"HTTP {r2.status_code}", "failed"
+            except Exception as exc:
+                return None, "", f"连通失败: {type(exc).__name__}", "failed"
+
+        ms, ip, loc, status = await asyncio.to_thread(_do_probe)
+        updated = self.db.update_proxy_probe(proxy_id, latency_ms=ms, exit_ip=ip, location=loc, status=status)
+        assert updated is not None
+        return updated
+
+    # ---------- Interactive Rescue (QR / 2FA / Cookie) ----------
+    async def start_qr_rescue(self, job_id: str, *, app: str = "tv") -> dict[str, Any]:
+        job = self.db.get_job(job_id)
+        if not job:
+            raise KeyError("未找到任务实例")
+        px = self.db.get_proxy(job["proxy_id"]) or self.db.get_default_proxy()
+        res = await asyncio.to_thread(qr_login_115_start, app=app, proxy_url=px["url"] or None)
+        sid = secrets.token_urlsafe(12)
+        self._qr_sessions[sid] = {
+            "job_id": job_id,
+            "app": res["app"],
+            "uid": res["uid"],
+            "time": res["time"],
+            "sign": res["sign"],
+            "proxy_url": px["url"] or None,
+            "exp": time.time() + res["expires_in_sec"],
+        }
+        return {
+            "session_id": sid,
+            "qr_image_data_url": res["qr_image_data_url"],
+            "app": res["app"],
+            "expires_in_sec": res["expires_in_sec"],
+        }
+
+    async def poll_qr_rescue(self, job_id: str, session_id: str) -> dict[str, Any]:
+        sess = self._qr_sessions.get(session_id)
+        if not sess or sess["job_id"] != job_id or sess["exp"] < time.time():
+            self._qr_sessions.pop(session_id, None)
+            return {"status": "expired", "message": "二维码已过期，请重新生成"}
+
+        status = await asyncio.to_thread(
+            qr_login_115_poll,
+            uid=sess["uid"],
+            ts=sess["time"],
+            sign=sess["sign"],
+            proxy_url=sess["proxy_url"],
+        )
+        if status == "confirmed":
+            try:
+                fin = await asyncio.to_thread(
+                    qr_login_115_finish,
+                    uid=sess["uid"],
+                    app=sess["app"],
+                    proxy_url=sess["proxy_url"],
+                )
+                store = SessionStore(self.config.sessions_dir / job_id)
+                store.save_cookies_dict(fin["cookies"], domain=".115.com")
+                self.db.update_job(
+                    job_id,
+                    {
+                        "status": "ok",
+                        "cooldown_reason": None,
+                        "slot_tag": fin["slot_tag"],
+                        "summary": f"已通过独立端 ({fin['slot_tag']}) 扫码恢复会话",
+                    },
+                )
+                self.sync_schedules()
+                self.bus.publish("job_updated", {"job_id": job_id})
+                self._qr_sessions.pop(session_id, None)
+                return {"status": "confirmed", "message": f"登录成功 ({fin['slot_tag']})"}
+            except Exception as exc:
+                self._qr_sessions.pop(session_id, None)
+                return {"status": "error", "message": str(exc)}
+        if status in ("expired", "canceled"):
+            self._qr_sessions.pop(session_id, None)
+        return {"status": status}
+
+    def rescue_cookie(self, job_id: str, cookie_str: str, *, domain: str | None = None) -> dict[str, Any]:
+        job = self.db.get_job(job_id)
+        if not job:
+            raise KeyError("未找到任务实例")
+        raw = cookie_str.strip()
+        if raw.lower().startswith("cookie:"):
+            raw = raw.split(":", 1)[1].strip()
+        cookies: dict[str, str] = {}
+        for part in raw.split(";"):
+            part = part.strip()
+            if "=" in part:
+                k, v = part.split("=", 1)
+                if k.strip():
+                    cookies[k.strip()] = v.strip()
+        if not cookies:
+            raise ValueError("未解析到有效 Cookie 键值对")
+
+        default_domains = {
+            "115_anniversary": ".115.com",
+            "nodeseek": ".nodeseek.com",
+            "dian115": ".dian115.com",
+            "hhpt": ".hhanclub.top",
+            "ehentai": ".e-hentai.org",
+            "tieba": ".baidu.com",
+        }
+        dom = domain or default_domains.get(job["plugin_id"]) or ".example.com"
+        if job["plugin_id"] == "nexusphp_pt" and job["config"].get("site_url"):
+            from urllib.parse import urlsplit
+
+            host = urlsplit(str(job["config"]["site_url"])).hostname
+            if host:
+                dom = "." + host.lstrip(".")
+
+        store = SessionStore(self.config.sessions_dir / job_id)
+        store.save_cookies_dict(cookies, domain=dom)
+        updated = self.db.update_job(
+            job_id,
+            {
+                "status": "ok",
+                "cooldown_reason": None,
+                "slot_tag": "Cookie 已导入",
+                "summary": f"已手动导入 {len(cookies)} 条 Cookie 并解除冷却",
+                "secrets": {"cookie": raw},
+            },
+        )
+        self.sync_schedules()
+        self.bus.publish("job_updated", {"job_id": job_id})
+        assert updated is not None
+        return updated
+
+    def rescue_2fa_code(self, job_id: str, code: str) -> dict[str, Any]:
+        job = self.db.get_job(job_id)
+        if not job:
+            raise KeyError("未找到任务实例")
+        clean = code.strip()
+        if len(clean) < 4:
+            raise ValueError("请输入有效验证码")
+        store = SessionStore(self.config.sessions_dir / job_id)
+        store.set_kv("pending_2fa_code", {"code": clean, "ts": time.time()})
+        updated = self.db.update_job(
+            job_id,
+            {
+                "status": "ok",
+                "cooldown_reason": None,
+                "summary": "已录入一次性 2FA 验证码并解除冷却，可点击立即执行",
+            },
+        )
+        self.sync_schedules()
+        self.bus.publish("job_updated", {"job_id": job_id})
+        assert updated is not None
+        return updated

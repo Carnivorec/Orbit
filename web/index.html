@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Orbit</title>
+    <link rel="icon" href="/orbit.svg" type="image/svg+xml" />
+    <script>
+      const systemTheme = matchMedia('(prefers-color-scheme: dark)')
+      function syncTheme() {
+        const preference = localStorage.getItem('orbit-theme')
+        document.documentElement.dataset.theme = preference || (systemTheme.matches ? 'dark' : 'light')
+      }
+      syncTheme()
+      systemTheme.addEventListener('change', syncTheme)
+      window.addEventListener('storage', syncTheme)
+    </script>
+    <style>
+      html {
+        background: #f6f4ef;
+      }
+      html[data-theme='dark'] {
+        background: #111412;
+        color-scheme: dark;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

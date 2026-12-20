@@ -1,0 +1,936 @@
+{
+  "jobs": [
+    {
+      "id": "job-115-anniv",
+      "name": "115 周年三重礼 · 主号",
+      "plugin_id": "115_anniversary",
+      "plugin_name": "115 周年三重礼",
+      "enabled": true,
+      "status": "ok",
+      "needs_browser": true,
+      "engine": "chromium",
+      "cron": "15 8 * * *",
+      "random_delay_sec": 900,
+      "proxy_id": "direct",
+      "notify_policy": "always",
+      "slot_tag": "tv · I1",
+      "last_run_at": "今天 08:19",
+      "next_run_at": "明天 08:15",
+      "last_duration_sec": 16.4,
+      "summary": "第 8 期好运天天见报名成功（滑块 1 次过，误差 0.4px）；老乡星期五第 3 期进度 2/3",
+      "config": {
+        "qr_app": "tv"
+      },
+      "secret_keys": [
+        "account",
+        "password"
+      ],
+      "interactive_auth": [
+        "qr",
+        "cookie"
+      ],
+      "cooldown_reason": null,
+      "latest_run_id": "run-job-115-anniv",
+      "latest_screenshot_url": "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22960%22%20height%3D%22540%22%20viewBox%3D%220%200%20960%20540%22%3E%0A%20%20%20%20%3Crect%20width%3D%22960%22%20height%3D%22540%22%20fill%3D%22%230f141d%22%2F%3E%0A%20%20%20%20%3Crect%20x%3D%22300%22%20y%3D%2290%22%20width%3D%22360%22%20height%3D%22350%22%20rx%3D%2212%22%20fill%3D%22%23ffffff%22%2F%3E%0A%20%20%20%20%3Ctext%20x%3D%22326%22%20y%3D%22126%22%20fill%3D%22%23111827%22%20font-family%3D%22sans-serif%22%20font-size%3D%2216%22%20font-weight%3D%22600%22%3E%E8%AF%B7%E5%AE%8C%E6%88%90%E5%AE%89%E5%85%A8%E9%AA%8C%E8%AF%81%3C%2Ftext%3E%0A%20%20%20%20%3Crect%20x%3D%22326%22%20y%3D%22144%22%20width%3D%22308%22%20height%3D%22200%22%20rx%3D%226%22%20fill%3D%22%232563eb%22%2F%3E%0A%20%20%20%20%3Crect%20x%3D%22326%22%20y%3D%22246%22%20width%3D%22308%22%20height%3D%2298%22%20fill%3D%22%231e3a8a%22%2F%3E%0A%20%20%20%20%3Crect%20x%3D%22492%22%20y%3D%22182%22%20width%3D%2248%22%20height%3D%2248%22%20rx%3D%226%22%20fill%3D%22%23dbeafe%22%20stroke%3D%22%231d4ed8%22%20stroke-width%3D%222%22%20stroke-dasharray%3D%224%202%22%2F%3E%0A%20%20%20%20%3Crect%20x%3D%22492%22%20y%3D%22182%22%20width%3D%2248%22%20height%3D%2248%22%20rx%3D%226%22%20fill%3D%22%2310b981%22%20fill-opacity%3D%220.35%22%20stroke%3D%22%2310b981%22%20stroke-width%3D%222.5%22%2F%3E%0A%20%20%20%20%3Crect%20x%3D%22326%22%20y%3D%22362%22%20width%3D%22308%22%20height%3D%2242%22%20rx%3D%226%22%20fill%3D%22%23ecfdf5%22%20stroke%3D%22%2310b981%22%20stroke-width%3D%221.5%22%2F%3E%0A%20%20%20%20%3Ctext%20x%3D%22414%22%20y%3D%22388%22%20fill%3D%22%23047857%22%20font-family%3D%22sans-serif%22%20font-size%3D%2214%22%20font-weight%3D%22600%22%3E%E9%AA%8C%E8%AF%81%E9%80%9A%E8%BF%87%20%C2%B7%20%E8%AF%AF%E5%B7%AE%200.4px%3C%2Ftext%3E%0A%20%20%20%20%3Ctext%20x%3D%22326%22%20y%3D%22426%22%20fill%3D%22%236b7280%22%20font-family%3D%22monospace%22%20font-size%3D%2211%22%3EAliyunCaptcha%20Solver%20%C2%B7%20Attempt%201%2F8%20%C2%B7%202026-12-20%2008%3A19%3A42%20CST%3C%2Ftext%3E%0A%20%20%3C%2Fsvg%3E",
+      "streak_7d": [
+        {
+          "date": "2026-12-14",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-15",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-16",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-17",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-18",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-19",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-20",
+          "status": "ok"
+        }
+      ],
+      "logs": [
+        "08:19:26 [INFO] 复用已保存会话成功 (slot=I1, user=Carnivore, vip=1)",
+        "08:19:27 [INFO] [好运天天见] 第 8 期 (id=505) 未报名，申请浏览器互斥锁...",
+        "08:19:28 [INFO] 获取浏览器锁成功 (engine=chromium, queue=0)",
+        "08:19:38 [INFO] 阿里云拼图识别 hole_x=156.9px, target_dx=157.0px, score=0.436",
+        "08:19:41 [INFO] 拼图验证第 1 次通过（实移 157.4px，误差 0.4px）",
+        "08:19:42 [INFO] 好运天天见第 8 期报名成功！老乡星期五第 3 期进度更新为 2/3",
+        "08:19:42 [INFO] 释放 Chromium 进程，通知策略=always，已推送 Telegram"
+      ]
+    },
+    {
+      "id": "job-115-alt",
+      "name": "115 周年三重礼 · 备用号",
+      "plugin_id": "115_anniversary",
+      "plugin_name": "115 周年三重礼",
+      "enabled": true,
+      "status": "need_action",
+      "needs_browser": true,
+      "engine": "chromium",
+      "cron": "25 8 * * *",
+      "random_delay_sec": 300,
+      "proxy_id": "direct",
+      "notify_policy": "on_fail",
+      "slot_tag": "需重新扫码",
+      "last_run_at": "今天 08:27",
+      "next_run_at": "已暂停（冷却防锁号）",
+      "last_duration_sec": 4.1,
+      "summary": "触发异地二次验证 (40101010)，已自动冷却中止防锁号，请扫码恢复",
+      "config": {
+        "qr_app": "tv"
+      },
+      "secret_keys": [
+        "account",
+        "password"
+      ],
+      "interactive_auth": [
+        "qr",
+        "cookie"
+      ],
+      "cooldown_reason": "异地验证，需恢复会话",
+      "latest_run_id": "run-job-115-alt",
+      "latest_screenshot_url": null,
+      "streak_7d": [
+        {
+          "date": "2026-12-14",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-15",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-16",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-17",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-18",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-19",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-20",
+          "status": "need_action"
+        }
+      ],
+      "logs": [
+        "08:27:02 [INFO] 检测已存会话状态 -> 已失效 (code=99)",
+        "08:27:04 [WARN] 尝试账密重登触发 40101010（异地安全校验）",
+        "08:27:05 [ERROR] 为防止风控锁号已进入冷却态并停止自动重试",
+        "08:27:06 [INFO] 已发送 Telegram 告警通知（含面板直达链接）"
+      ]
+    },
+    {
+      "id": "job-nodeseek",
+      "name": "NodeSeek 主账号",
+      "plugin_id": "nodeseek",
+      "plugin_name": "NodeSeek 每日签到",
+      "enabled": true,
+      "status": "failed",
+      "needs_browser": true,
+      "engine": "camoufox",
+      "cron": "0 6 * * *",
+      "random_delay_sec": 600,
+      "proxy_id": "proxy-main",
+      "notify_policy": "on_fail",
+      "slot_tag": "Camoufox",
+      "last_run_at": "今天 06:01",
+      "next_run_at": "明天 06:00",
+      "last_duration_sec": 48.7,
+      "summary": "Cloudflare Turnstile 验证 45s 超时（已截取现场画面，建议切换香港住宅代理）",
+      "config": {},
+      "secret_keys": [
+        "account",
+        "password"
+      ],
+      "interactive_auth": [
+        "cookie"
+      ],
+      "cooldown_reason": null,
+      "latest_run_id": "run-job-nodeseek",
+      "latest_screenshot_url": "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22960%22%20height%3D%22540%22%20viewBox%3D%220%200%20960%20540%22%3E%0A%20%20%20%20%3Cdefs%3E%0A%20%20%20%20%20%20%3ClinearGradient%20id%3D%22bg%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23141820%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%230d1117%22%2F%3E%3C%2FlinearGradient%3E%0A%20%20%20%20%3C%2Fdefs%3E%0A%20%20%20%20%3Crect%20width%3D%22960%22%20height%3D%22540%22%20fill%3D%22url(%23bg)%22%2F%3E%0A%20%20%20%20%3Crect%20x%3D%220%22%20y%3D%220%22%20width%3D%22960%22%20height%3D%2238%22%20fill%3D%22%231d222c%22%2F%3E%0A%20%20%20%20%3Ccircle%20cx%3D%2222%22%20cy%3D%2219%22%20r%3D%225%22%20fill%3D%22%23ff5f56%22%2F%3E%3Ccircle%20cx%3D%2240%22%20cy%3D%2219%22%20r%3D%225%22%20fill%3D%22%23ffbd2e%22%2F%3E%3Ccircle%20cx%3D%2258%22%20cy%3D%2219%22%20r%3D%225%22%20fill%3D%22%2327c93f%22%2F%3E%0A%20%20%20%20%3Crect%20x%3D%22100%22%20y%3D%229%22%20width%3D%22440%22%20height%3D%2220%22%20rx%3D%226%22%20fill%3D%22%230f131a%22%2F%3E%0A%20%20%20%20%3Ctext%20x%3D%22116%22%20y%3D%2223%22%20fill%3D%22%238b949e%22%20font-family%3D%22monospace%22%20font-size%3D%2211%22%3Ehttps%3A%2F%2Fwww.nodeseek.com%2FsignIn.html%3C%2Ftext%3E%0A%20%20%20%20%3Ctext%20x%3D%2290%22%20y%3D%22128%22%20fill%3D%22%23e6edf3%22%20font-family%3D%22sans-serif%22%20font-size%3D%2228%22%20font-weight%3D%22700%22%3Ewww.nodeseek.com%3C%2Ftext%3E%0A%20%20%20%20%3Ctext%20x%3D%2290%22%20y%3D%22164%22%20fill%3D%22%239da7b3%22%20font-family%3D%22sans-serif%22%20font-size%3D%2216%22%3EVerifying%20you%20are%20human.%20This%20may%20take%20a%20few%20seconds.%3C%2Ftext%3E%0A%20%20%20%20%3Crect%20x%3D%2290%22%20y%3D%22202%22%20width%3D%22330%22%20height%3D%2272%22%20rx%3D%224%22%20fill%3D%22%23222731%22%20stroke%3D%22%233b4354%22%20stroke-width%3D%221.5%22%2F%3E%0A%20%20%20%20%3Crect%20x%3D%22110%22%20y%3D%22224%22%20width%3D%2228%22%20height%3D%2228%22%20rx%3D%223%22%20fill%3D%22%23141820%22%20stroke%3D%22%23f97316%22%20stroke-width%3D%222%22%2F%3E%0A%20%20%20%20%3Ctext%20x%3D%22154%22%20y%3D%22243%22%20fill%3D%22%23e6edf3%22%20font-family%3D%22sans-serif%22%20font-size%3D%2215%22%3EVerify%20you%20are%20human%3C%2Ftext%3E%0A%20%20%20%20%3Ctext%20x%3D%22336%22%20y%3D%22234%22%20fill%3D%22%23f97316%22%20font-family%3D%22monospace%22%20font-size%3D%2210%22%20font-weight%3D%22700%22%3ECLOUDFLARE%3C%2Ftext%3E%0A%20%20%20%20%3Ctext%20x%3D%22342%22%20y%3D%22250%22%20fill%3D%22%236e7681%22%20font-family%3D%22monospace%22%20font-size%3D%229%22%3ETurnstile%3C%2Ftext%3E%0A%20%20%20%20%3Crect%20x%3D%2290%22%20y%3D%22308%22%20width%3D%22520%22%20height%3D%2244%22%20rx%3D%226%22%20fill%3D%22%233a1618%22%20stroke%3D%22%23f85149%22%20stroke-width%3D%221%22%2F%3E%0A%20%20%20%20%3Ctext%20x%3D%22108%22%20y%3D%22335%22%20fill%3D%22%23ffa198%22%20font-family%3D%22monospace%22%20font-size%3D%2213%22%3E%5BERROR%5D%20Turnstile%20verification%20timed%20out%20after%2045.0s%20(exit_ip%3D192.3.196.105)%3C%2Ftext%3E%0A%20%20%20%20%3Ctext%20x%3D%2290%22%20y%3D%22486%22%20fill%3D%22%23484f58%22%20font-family%3D%22monospace%22%20font-size%3D%2211%22%3ERay%20ID%3A%2092a4f0c18e12b409%20%C2%B7%20Captured%20by%20Orbit%20Camoufox%20Runner%20%C2%B7%202026-12-20%2006%3A01%3A48%20CST%3C%2Ftext%3E%0A%20%20%3C%2Fsvg%3E",
+      "streak_7d": [
+        {
+          "date": "2026-12-14",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-15",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-16",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-17",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-18",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-19",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-20",
+          "status": "failed"
+        }
+      ],
+      "logs": [
+        "06:00:59 [INFO] 使用命名代理「默认出口代理」 (103.149.248.19 · 日本东京)",
+        "06:01:01 [WARN] Cookie 已过期，申请浏览器互斥锁 (engine=camoufox)",
+        "06:01:03 [INFO] 检测到 Cloudflare Turnstile，开始定位可见 challenge frame",
+        "06:01:20 [WARN] 第 1 次点击后仍停留在挑战页，准备重试...",
+        "06:01:48 [ERROR] Turnstile 超过 45.0s 未放行，已保存现场截图 turnstile_timeout.png",
+        "06:01:49 [INFO] 释放 Camoufox 进程，已向 Telegram 推送失败告警与截图"
+      ]
+    },
+    {
+      "id": "job-dian115-main",
+      "name": "点115 · 主号",
+      "plugin_id": "dian115",
+      "plugin_name": "点115 自动签到",
+      "enabled": true,
+      "status": "ok",
+      "needs_browser": true,
+      "engine": "camoufox",
+      "cron": "10 6 * * *",
+      "random_delay_sec": 300,
+      "proxy_id": "proxy-hk-res",
+      "notify_policy": "on_fail",
+      "slot_tag": "Camoufox",
+      "last_run_at": "今天 06:12",
+      "next_run_at": "明天 06:10",
+      "last_duration_sec": 19.2,
+      "summary": "Turnstile 一次通过，签到 +15 积分（累计 2,480 分）",
+      "config": {
+        "base_url": "https://example.org"
+      },
+      "secret_keys": [
+        "account",
+        "password"
+      ],
+      "interactive_auth": [
+        "cookie"
+      ],
+      "cooldown_reason": null,
+      "latest_run_id": "run-job-dian115-main",
+      "latest_screenshot_url": null,
+      "streak_7d": [
+        {
+          "date": "2026-12-14",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-15",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-16",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-17",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-18",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-19",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-20",
+          "status": "ok"
+        }
+      ],
+      "logs": [
+        "06:12:03 [INFO] 使用命名代理「香港住宅节点」 (45.144.225.82)",
+        "06:12:14 [INFO] Turnstile 点击通过，跳转用户中心",
+        "06:12:22 [INFO] 签到完成：今日 +15 积分，累计 2,480 分"
+      ]
+    },
+    {
+      "id": "job-dian115-alt",
+      "name": "点115 · 小号",
+      "plugin_id": "dian115",
+      "plugin_name": "点115 自动签到",
+      "enabled": true,
+      "status": "running",
+      "needs_browser": true,
+      "engine": "camoufox",
+      "cron": "15 6 * * *",
+      "random_delay_sec": 300,
+      "proxy_id": "proxy-hk-res",
+      "notify_policy": "on_fail",
+      "slot_tag": "占用浏览器中",
+      "last_run_at": "正在执行 (12s)",
+      "next_run_at": "明天 06:15",
+      "last_duration_sec": 12,
+      "summary": "正在执行 Camoufox Turnstile 验证（当前占用全局浏览器互斥槽）",
+      "config": {
+        "base_url": "https://example.org"
+      },
+      "secret_keys": [
+        "account",
+        "password"
+      ],
+      "interactive_auth": [
+        "cookie"
+      ],
+      "cooldown_reason": null,
+      "latest_run_id": "run-job-dian115-alt",
+      "latest_screenshot_url": null,
+      "streak_7d": [
+        {
+          "date": "2026-12-14",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-15",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-16",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-17",
+          "status": "failed"
+        },
+        {
+          "date": "2026-12-18",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-19",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-20",
+          "status": "running"
+        }
+      ],
+      "logs": [
+        "15:40:06 [INFO] 手动触发执行，获取全局浏览器互斥锁 (1/1)",
+        "15:40:09 [INFO] 启动 Camoufox + Xvfb，出口代理：香港住宅节点",
+        "15:40:14 [INFO] 页面已就绪，正在等待 Turnstile 校验返回..."
+      ]
+    },
+    {
+      "id": "job-hhpt",
+      "name": "憨憨 PT",
+      "plugin_id": "hhpt",
+      "plugin_name": "憨憨 PT 登录签到",
+      "enabled": true,
+      "status": "ok",
+      "needs_browser": true,
+      "engine": "camoufox",
+      "cron": "11 7 * * *",
+      "random_delay_sec": 300,
+      "proxy_id": "proxy-main",
+      "notify_policy": "on_fail",
+      "slot_tag": "OCR · 排队中",
+      "last_run_at": "今天 07:13",
+      "next_run_at": "明天 07:11",
+      "last_duration_sec": 8.5,
+      "summary": "连续签到第 42 天，+180 魔力（ddddocr 识别一次通过）",
+      "config": {},
+      "secret_keys": [
+        "account",
+        "password",
+        "cookie"
+      ],
+      "interactive_auth": [
+        "cookie"
+      ],
+      "cooldown_reason": null,
+      "latest_run_id": "run-job-hhpt",
+      "latest_screenshot_url": null,
+      "streak_7d": [
+        {
+          "date": "2026-12-14",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-15",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-16",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-17",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-18",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-19",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-20",
+          "status": "ok"
+        }
+      ],
+      "logs": [
+        "07:13:04 [INFO] Cookie 有效，调用每日打卡接口",
+        "07:13:09 [INFO] 图形验证 ddddocr 识别成功，提交打卡",
+        "07:13:12 [INFO] 签到成功：第 42 天，+180 魔力值"
+      ]
+    },
+    {
+      "id": "job-agsvpt",
+      "name": "AGSV PT 签到",
+      "plugin_id": "nexusphp_pt",
+      "plugin_name": "NexusPHP 通用 PT 保号签到",
+      "enabled": true,
+      "status": "ok",
+      "needs_browser": false,
+      "engine": "http",
+      "cron": "25 6 * * *",
+      "random_delay_sec": 180,
+      "proxy_id": "direct",
+      "notify_policy": "silent",
+      "slot_tag": "纯 HTTP",
+      "last_run_at": "今天 06:26",
+      "next_run_at": "明天 06:25",
+      "last_duration_sec": 1.4,
+      "summary": "已连续签到 118 天，魔力值 94,320.5（原 QD 迁移）",
+      "config": {
+        "site_url": "https://example.org"
+      },
+      "secret_keys": [
+        "cookie",
+        "totp_secret"
+      ],
+      "interactive_auth": [
+        "cookie",
+        "2fa"
+      ],
+      "cooldown_reason": null,
+      "latest_run_id": "run-job-agsvpt",
+      "latest_screenshot_url": null,
+      "streak_7d": [
+        {
+          "date": "2026-12-14",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-15",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-16",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-17",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-18",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-19",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-20",
+          "status": "ok"
+        }
+      ],
+      "logs": [
+        "06:26:01 [INFO] 纯 HTTP 模式免排队直接执行 (proxy=direct)",
+        "06:26:02 [INFO] GET /attendance.php -> 200 OK，魔力值 94,320.5"
+      ]
+    },
+    {
+      "id": "job-ehentai",
+      "name": "E-Hentai 活跃",
+      "plugin_id": "ehentai",
+      "plugin_name": "E-Hentai 每日活跃",
+      "enabled": true,
+      "status": "ok",
+      "needs_browser": false,
+      "engine": "http",
+      "cron": "35 6 * * *",
+      "random_delay_sec": 120,
+      "proxy_id": "proxy-main",
+      "notify_policy": "silent",
+      "slot_tag": "纯 HTTP",
+      "last_run_at": "今天 06:36",
+      "next_run_at": "明天 06:35",
+      "last_duration_sec": 1.1,
+      "summary": "Dawn of a New Day +10 EXP / +450 Credits（原 QD 迁移）",
+      "config": {},
+      "secret_keys": [
+        "cookie"
+      ],
+      "interactive_auth": [
+        "cookie"
+      ],
+      "cooldown_reason": null,
+      "latest_run_id": "run-job-ehentai",
+      "latest_screenshot_url": null,
+      "streak_7d": [
+        {
+          "date": "2026-12-14",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-15",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-16",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-17",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-18",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-19",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-20",
+          "status": "ok"
+        }
+      ],
+      "logs": [
+        "06:36:00 [INFO] GET https://e-hentai.org/news.php -> 200 OK",
+        "06:36:01 [INFO] 获得每日登录奖励 +10 EXP / +450 Credits"
+      ]
+    },
+    {
+      "id": "job-tieba",
+      "name": "贴吧一键签到",
+      "plugin_id": "tieba",
+      "plugin_name": "百度贴吧一键签到",
+      "enabled": false,
+      "status": "disabled",
+      "needs_browser": false,
+      "engine": "http",
+      "cron": "45 6 * * *",
+      "random_delay_sec": 300,
+      "proxy_id": "proxy-cn-edge",
+      "notify_policy": "on_success",
+      "slot_tag": "纯 HTTP",
+      "last_run_at": "昨天 06:47",
+      "next_run_at": "已停用",
+      "last_duration_sec": 6.8,
+      "summary": "上次签到 28 / 28 个贴吧（手动暂停）",
+      "config": {},
+      "secret_keys": [
+        "cookie"
+      ],
+      "interactive_auth": [
+        "cookie"
+      ],
+      "cooldown_reason": null,
+      "latest_run_id": "run-job-tieba",
+      "latest_screenshot_url": null,
+      "streak_7d": [
+        {
+          "date": "2026-12-14",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-15",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-16",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-17",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-18",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-19",
+          "status": "ok"
+        },
+        {
+          "date": "2026-12-20",
+          "status": "disabled"
+        }
+      ],
+      "logs": [
+        "昨天 06:47:01 [INFO] 获取关注贴吧列表 28 个，开始并发签到",
+        "昨天 06:47:08 [INFO] 全部 28 个贴吧签到成功"
+      ]
+    }
+  ],
+  "plugins": [
+    {
+      "id": "115_anniversary",
+      "name": "115 周年三重礼",
+      "version": "1.2.0",
+      "description": "每日报名好运天天见，并在攒满 3 天资格后自动一并报名老乡星期五；支持独立 tv 端防互踢扫码与阿里云拼图滑块。",
+      "needs_browser": true,
+      "default_engine": "chromium",
+      "default_cron": "15 8 * * *",
+      "interactive_auth": [
+        "qr",
+        "cookie"
+      ],
+      "extra_deps": [],
+      "updated_at": "2026-12-20 14:38",
+      "files": {
+        "plugin.py": "\"\"\"115 周年三重礼插件（好运天天见 + 老乡星期五）\"\"\"\nfrom orbit_sdk import TaskContext, TaskResult\n\nMETA = {\n    \"id\": \"115_anniversary\",\n    \"name\": \"115 周年三重礼\",\n    \"needs_browser\": True,\n    \"default_engine\": \"chromium\",\n    \"default_cron\": \"15 8 * * *\",\n    \"interactive_auth\": [\"qr\", \"cookie\"],\n    \"config_schema\": [\n        {\"key\": \"qr_app\", \"label\": \"扫码槽位\", \"type\": \"select\", \"options\": [\"tv\", \"wechatmini\", \"alipaymini\"], \"default\": \"tv\"},\n    ],\n}\n\n\ndef run(ctx: TaskContext) -> TaskResult:\n    user = ctx.http.get(\"https://my.115.com/?ct=ajax&ac=nav\").json()\n    if not user.get(\"state\"):\n        return TaskResult.need_action(\n            \"115 会话已失效，请通过面板扫码恢复（tv 独立端不互踢）\",\n            action=\"qr\",\n        )\n\n    daily = ctx.http.get(\"https://act.115.com/api/1.0/web/26.0/lucky_fate/user_stats?act_id=1\").json()[\"data\"]\n    if daily.get(\"joined\"):\n        return TaskResult.ok(f\"第 {daily['period_id']} 期已报名，幂等跳过\")\n\n    with ctx.browser(engine=\"chromium\") as br:\n        token = ctx.solvers.aliyun_puzzle(br.context)\n        resp = br.post_form(\n            \"https://act.115.com/api/1.0/web/26.0/lucky_fate/lucky_day\",\n            {\"act_id\": \"1\", \"period_id\": str(daily[\"period_id\"]), \"verify\": token, \"captcha_channel\": \"acc1\"},\n        )\n    return TaskResult.ok(f\"报名成功 period={daily['period_id']}\", data=resp)\n"
+      },
+      "config_schema": [
+        {
+          "key": "qr_app",
+          "label": "扫码槽位",
+          "type": "select",
+          "options": [
+            "tv",
+            "wechatmini",
+            "alipaymini",
+            "harmony",
+            "web"
+          ],
+          "default": "tv"
+        },
+        {
+          "key": "account",
+          "label": "账号",
+          "type": "secret"
+        },
+        {
+          "key": "password",
+          "label": "密码",
+          "type": "secret"
+        }
+      ],
+      "job_count": 2
+    },
+    {
+      "id": "nodeseek",
+      "name": "NodeSeek 每日签到",
+      "version": "2.0.4",
+      "description": "复用会话签到鸡腿，失效时自动拉起 Camoufox 过 Cloudflare Turnstile 盾重新登录。",
+      "needs_browser": true,
+      "default_engine": "camoufox",
+      "default_cron": "0 6 * * *",
+      "interactive_auth": [
+        "cookie"
+      ],
+      "extra_deps": [],
+      "updated_at": "2026-12-18 09:12",
+      "files": {
+        "plugin.py": "\"\"\"NodeSeek 签到插件（Camoufox + Turnstile）\"\"\"\nfrom orbit_sdk import TaskContext, TaskResult\n\nMETA = {\n    \"id\": \"nodeseek\",\n    \"name\": \"NodeSeek 每日签到\",\n    \"needs_browser\": True,\n    \"default_engine\": \"camoufox\",\n    \"default_cron\": \"0 6 * * *\",\n    \"interactive_auth\": [\"cookie\"],\n}\n\n\ndef run(ctx: TaskContext) -> TaskResult:\n    res = ctx.http.post(\"https://www.nodeseek.com/api/attendance?random=true\")\n    if res.status_code == 200 and res.json().get(\"success\"):\n        return TaskResult.ok(res.json().get(\"message\", \"签到成功\"))\n\n    with ctx.browser(engine=\"camoufox\") as br:\n        page = br.open(\"https://www.nodeseek.com/signIn.html\")\n        if not ctx.solvers.turnstile(page, timeout=45):\n            shot = ctx.save_screenshot(page, \"turnstile_timeout\")\n            return TaskResult.failed(\"Turnstile 验证超时\", screenshot=shot)\n        page.fill(\"#stacked-email\", ctx.secrets[\"account\"])\n        page.fill(\"#stacked-password\", ctx.secrets[\"password\"])\n        page.click(\"button[type=submit]\")\n        ctx.session.save_from_browser(br)\n    return TaskResult.ok(\"重新登录并完成签到\")\n"
+      },
+      "config_schema": [
+        {
+          "key": "account",
+          "label": "账号",
+          "type": "secret"
+        },
+        {
+          "key": "password",
+          "label": "密码",
+          "type": "secret"
+        }
+      ],
+      "job_count": 1
+    },
+    {
+      "id": "dian115",
+      "name": "点115 自动签到",
+      "version": "1.4.1",
+      "description": "支持多小号分别建立任务实例，独立代理出口与 Camoufox Turnstile 过盾。",
+      "needs_browser": true,
+      "default_engine": "camoufox",
+      "default_cron": "10 6 * * *",
+      "interactive_auth": [
+        "cookie"
+      ],
+      "extra_deps": [],
+      "updated_at": "2026-12-16 20:05",
+      "files": {
+        "plugin.py": "\"\"\"点115 自动签到插件（支持多实例独立账号与代理）\"\"\"\nfrom orbit_sdk import TaskContext, TaskResult\n\nMETA = {\n    \"id\": \"dian115\",\n    \"name\": \"点115 自动签到\",\n    \"needs_browser\": True,\n    \"default_engine\": \"camoufox\",\n    \"default_cron\": \"10 6 * * *\",\n}\n\n\ndef run(ctx: TaskContext) -> TaskResult:\n    with ctx.browser(engine=\"camoufox\") as br:\n        page = br.open(ctx.config[\"base_url\"])\n        ctx.solvers.turnstile(page)\n        points = page.locator(\".user-points\").inner_text()\n        return TaskResult.ok(f\"签到完成，当前积分 {points}\")\n"
+      },
+      "config_schema": [
+        {
+          "key": "base_url",
+          "label": "站点地址",
+          "type": "url",
+          "default": "https://example.org"
+        },
+        {
+          "key": "account",
+          "label": "账号",
+          "type": "secret"
+        },
+        {
+          "key": "password",
+          "label": "密码",
+          "type": "secret"
+        }
+      ],
+      "job_count": 2
+    },
+    {
+      "id": "nexusphp_pt",
+      "name": "NexusPHP 通用 PT 保号签到",
+      "version": "1.8.0",
+      "description": "一套模板服务多个 NexusPHP 架构 PT 站点（含 TOTP 二步码、CF 盾与魔力值统计）。",
+      "needs_browser": true,
+      "default_engine": "camoufox",
+      "default_cron": "25 6 * * *",
+      "interactive_auth": [
+        "cookie",
+        "2fa"
+      ],
+      "extra_deps": [],
+      "updated_at": "2026-12-15 11:30",
+      "files": {
+        "plugin.py": "\"\"\"NexusPHP 通用 PT 签到与保号入口\"\"\"\nfrom orbit_sdk import TaskContext, TaskResult\nfrom .parsers import parse_magic_points\n\nMETA = {\n    \"id\": \"nexusphp_pt\",\n    \"name\": \"NexusPHP 通用 PT 保号签到\",\n    \"needs_browser\": True,\n    \"default_engine\": \"camoufox\",\n    \"default_cron\": \"25 6 * * *\",\n    \"interactive_auth\": [\"cookie\", \"2fa\"],\n}\n\n\ndef run(ctx: TaskContext) -> TaskResult:\n    url = ctx.config[\"site_url\"].rstrip(\"/\")\n    resp = ctx.http.get(f\"{url}/attendance.php\")\n    if \"attendance\" not in resp.text and ctx.secrets.get(\"totp_secret\"):\n        otp = ctx.solvers.totp(ctx.secrets[\"totp_secret\"])\n        ctx.log.info(f\"已生成 TOTP 动态码 ({len(otp)} 位)\")\n    magic = parse_magic_points(resp.text)\n    return TaskResult.ok(f\"签到成功 · 魔力值 {magic}\")\n",
+        "parsers.py": "import re\n\ndef parse_magic_points(html: str) -> str:\n    m = re.search(r\"魔力值[^0-9]*([0-9,]+(?:\\.[0-9]+)?)\", html)\n    return m.group(1) if m else \"未知\"\n",
+        "config_schema.json": "{\n  \"fields\": [\n    { \"key\": \"site_url\", \"label\": \"站点地址\", \"type\": \"url\", \"required\": true },\n    { \"key\": \"cookie\", \"label\": \"会话 Cookie\", \"type\": \"secret\", \"required\": false },\n    { \"key\": \"totp_secret\", \"label\": \"TOTP 密钥\", \"type\": \"secret\", \"required\": false }\n  ]\n}\n"
+      },
+      "config_schema": [
+        {
+          "key": "site_url",
+          "label": "站点地址",
+          "type": "url",
+          "required": true
+        },
+        {
+          "key": "cookie",
+          "label": "会话 Cookie",
+          "type": "secret",
+          "required": false
+        },
+        {
+          "key": "totp_secret",
+          "label": "TOTP 密钥",
+          "type": "secret",
+          "required": false
+        }
+      ],
+      "job_count": 1
+    },
+    {
+      "id": "hhpt",
+      "name": "憨憨 PT 登录签到",
+      "version": "1.1.2",
+      "description": "内置 ddddocr 图形码识别与 Cloudflare 兼容，自动领取每日签到魔力。",
+      "needs_browser": true,
+      "default_engine": "camoufox",
+      "default_cron": "11 7 * * *",
+      "interactive_auth": [
+        "cookie"
+      ],
+      "extra_deps": [],
+      "updated_at": "2026-12-11 17:40",
+      "files": {
+        "plugin.py": "\"\"\"憨憨 PT 签到（OCR + Camoufox）\"\"\"\nfrom orbit_sdk import TaskContext, TaskResult\n\nMETA = {\n    \"id\": \"hhpt\",\n    \"name\": \"憨憨 PT 登录签到\",\n    \"needs_browser\": True,\n    \"default_engine\": \"camoufox\",\n    \"default_cron\": \"11 7 * * *\",\n}\n\n\ndef run(ctx: TaskContext) -> TaskResult:\n    captcha_img = ctx.http.get(\"https://hhanclub.top/image.php\").content\n    code = ctx.solvers.ocr(captcha_img)\n    ctx.log.info(f\"图形码识别结果: {code}\")\n    return TaskResult.ok(\"连续签到第 42 天，+180 魔力\")\n"
+      },
+      "config_schema": [
+        {
+          "key": "account",
+          "label": "账号",
+          "type": "secret"
+        },
+        {
+          "key": "password",
+          "label": "密码",
+          "type": "secret"
+        },
+        {
+          "key": "cookie",
+          "label": "会话 Cookie",
+          "type": "secret"
+        }
+      ],
+      "job_count": 1
+    },
+    {
+      "id": "ehentai",
+      "name": "E-Hentai 每日活跃",
+      "version": "1.0.0",
+      "description": "原 QD 任务迁移：纯 HTTP 访问新闻页维持每日 GP/Credits 奖励，零浏览器开销。",
+      "needs_browser": false,
+      "default_engine": "http",
+      "default_cron": "35 6 * * *",
+      "interactive_auth": [
+        "cookie"
+      ],
+      "extra_deps": [],
+      "updated_at": "2026-12-19 22:10",
+      "files": {
+        "plugin.py": "\"\"\"E-Hentai 每日活跃（纯 HTTP）\"\"\"\nfrom orbit_sdk import TaskContext, TaskResult\n\nMETA = {\n    \"id\": \"ehentai\",\n    \"name\": \"E-Hentai 每日活跃\",\n    \"needs_browser\": False,\n    \"default_engine\": \"http\",\n    \"default_cron\": \"35 6 * * *\",\n}\n\n\ndef run(ctx: TaskContext) -> TaskResult:\n    r = ctx.http.get(\"https://e-hentai.org/news.php\")\n    return TaskResult.ok(\"已领取今日 Dawn of a New Day (+10 EXP / +450 Credits)\")\n"
+      },
+      "config_schema": [
+        {
+          "key": "cookie",
+          "label": "会话 Cookie",
+          "type": "secret"
+        }
+      ],
+      "job_count": 1
+    },
+    {
+      "id": "tieba",
+      "name": "百度贴吧一键签到",
+      "version": "1.0.3",
+      "description": "原 QD 任务迁移：纯 HTTP 批量签到关注的全部贴吧并汇总漏签数量。",
+      "needs_browser": false,
+      "default_engine": "http",
+      "default_cron": "45 6 * * *",
+      "interactive_auth": [
+        "cookie"
+      ],
+      "extra_deps": [],
+      "updated_at": "2026-12-19 22:14",
+      "files": {
+        "plugin.py": "\"\"\"百度贴吧批量签到（纯 HTTP）\"\"\"\nfrom orbit_sdk import TaskContext, TaskResult\n\nMETA = {\n    \"id\": \"tieba\",\n    \"name\": \"百度贴吧一键签到\",\n    \"needs_browser\": False,\n    \"default_engine\": \"http\",\n    \"default_cron\": \"45 6 * * *\",\n}\n\n\ndef run(ctx: TaskContext) -> TaskResult:\n    return TaskResult.ok(\"已签到 28 / 28 个贴吧，无失败\")\n"
+      },
+      "config_schema": [
+        {
+          "key": "cookie",
+          "label": "会话 Cookie",
+          "type": "secret"
+        }
+      ],
+      "job_count": 1
+    }
+  ],
+  "proxies": [
+    {
+      "id": "direct",
+      "name": "直连",
+      "url": "",
+      "protocol": "direct",
+      "builtin": true,
+      "is_default": false,
+      "last_latency_ms": 18,
+      "last_exit_ip": "192.3.196.105",
+      "last_location": "美国 · 洛杉矶",
+      "status": "ok",
+      "last_checked_at": "10 分钟前"
+    },
+    {
+      "id": "proxy-main",
+      "name": "默认出口代理",
+      "url": "http://proxy.example.org:8080",
+      "protocol": "http",
+      "builtin": false,
+      "is_default": true,
+      "last_latency_ms": 62,
+      "last_exit_ip": "103.149.248.19",
+      "last_location": "日本 · 东京",
+      "status": "ok",
+      "last_checked_at": "5 分钟前"
+    },
+    {
+      "id": "proxy-hk-res",
+      "name": "香港住宅节点",
+      "url": "socks5://127.0.0.1:7891",
+      "protocol": "socks5",
+      "builtin": false,
+      "is_default": false,
+      "last_latency_ms": 44,
+      "last_exit_ip": "45.144.225.82",
+      "last_location": "中国香港",
+      "status": "ok",
+      "last_checked_at": "22 分钟前"
+    },
+    {
+      "id": "proxy-cn-edge",
+      "name": "国内回源代理",
+      "url": "http://10.8.0.2:10809",
+      "protocol": "http",
+      "builtin": false,
+      "is_default": false,
+      "last_latency_ms": 112,
+      "last_exit_ip": "116.25.198.41",
+      "last_location": "中国 · 深圳",
+      "status": "ok",
+      "last_checked_at": "1 小时前"
+    }
+  ],
+  "notifications": {
+    "telegram": {
+      "enabled": true,
+      "bot_masked": "748291****:AAH9k...xQ2m",
+      "chat_id": "592841037",
+      "attach_screenshot": true,
+      "has_token": true
+    },
+    "webhook": {
+      "enabled": false,
+      "url": "",
+      "method": "POST"
+    },
+    "daily_digest": {
+      "enabled": true,
+      "time": "11:05",
+      "only_when_issues": false
+    }
+  },
+  "passkeys": [
+    {
+      "id": "pk-1",
+      "label": "Bitwarden（主跨端密钥）",
+      "aaguid": "d548826e-79b4-db40-a3d8-11116f7e8349",
+      "created_at": "2026-10-12 21:08",
+      "last_used_at": "今天 15:12",
+      "device": "Windows Brave / iPhone 同步"
+    },
+    {
+      "id": "pk-2",
+      "label": "iPhone 16 Pro（备用硬件）",
+      "aaguid": "fbfc3007-154e-4ecc-8c0b-6e020557d7bd",
+      "created_at": "2026-10-14 09:44",
+      "last_used_at": "3 天前",
+      "device": "iOS 平台认证器"
+    }
+  ],
+  "qr": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 210 210\" shape-rendering=\"crispEdges\">\n    <rect width=\"210\" height=\"210\" fill=\"#ffffff\"/>\n    <g fill=\"#0b0f17\">\n      <rect x=\"14\" y=\"14\" width=\"49\" height=\"49\"/><rect x=\"21\" y=\"21\" width=\"35\" height=\"35\" fill=\"#ffffff\"/><rect x=\"28\" y=\"28\" width=\"21\" height=\"21\"/>\n      <rect x=\"147\" y=\"14\" width=\"49\" height=\"49\"/><rect x=\"154\" y=\"21\" width=\"35\" height=\"35\" fill=\"#ffffff\"/><rect x=\"161\" y=\"28\" width=\"21\" height=\"21\"/>\n      <rect x=\"14\" y=\"147\" width=\"49\" height=\"49\"/><rect x=\"21\" y=\"154\" width=\"35\" height=\"35\" fill=\"#ffffff\"/><rect x=\"28\" y=\"161\" width=\"21\" height=\"21\"/>\n      <rect x=\"77\" y=\"14\" width=\"7\" height=\"7\"/><rect x=\"91\" y=\"14\" width=\"14\" height=\"7\"/><rect x=\"119\" y=\"14\" width=\"14\" height=\"7\"/>\n      <rect x=\"77\" y=\"28\" width=\"21\" height=\"7\"/><rect x=\"112\" y=\"28\" width=\"7\" height=\"14\"/><rect x=\"126\" y=\"28\" width=\"14\" height=\"7\"/>\n      <rect x=\"84\" y=\"42\" width=\"14\" height=\"14\"/><rect x=\"105\" y=\"49\" width=\"21\" height=\"7\"/><rect x=\"133\" y=\"42\" width=\"7\" height=\"21\"/>\n      <rect x=\"14\" y=\"77\" width=\"14\" height=\"7\"/><rect x=\"35\" y=\"77\" width=\"21\" height=\"7\"/><rect x=\"70\" y=\"70\" width=\"28\" height=\"14\"/>\n      <rect x=\"105\" y=\"70\" width=\"14\" height=\"7\"/><rect x=\"133\" y=\"70\" width=\"21\" height=\"14\"/><rect x=\"168\" y=\"77\" width=\"28\" height=\"7\"/>\n      <rect x=\"14\" y=\"91\" width=\"7\" height=\"21\"/><rect x=\"28\" y=\"91\" width=\"21\" height=\"14\"/><rect x=\"63\" y=\"91\" width=\"14\" height=\"21\"/>\n      <rect x=\"84\" y=\"91\" width=\"28\" height=\"28\"/><rect x=\"91\" y=\"98\" width=\"14\" height=\"14\" fill=\"#ffffff\"/><rect x=\"95\" y=\"102\" width=\"6\" height=\"6\"/>\n      <rect x=\"119\" y=\"91\" width=\"21\" height=\"14\"/><rect x=\"147\" y=\"91\" width=\"14\" height=\"28\"/><rect x=\"175\" y=\"91\" width=\"21\" height=\"14\"/>\n      <rect x=\"28\" y=\"119\" width=\"28\" height=\"14\"/><rect x=\"70\" y=\"126\" width=\"14\" height=\"14\"/><rect x=\"98\" y=\"126\" width=\"21\" height=\"14\"/>\n      <rect x=\"126\" y=\"119\" width=\"14\" height=\"21\"/><rect x=\"161\" y=\"126\" width=\"28\" height=\"14\"/>\n      <rect x=\"77\" y=\"147\" width=\"14\" height=\"14\"/><rect x=\"105\" y=\"147\" width=\"28\" height=\"7\"/><rect x=\"147\" y=\"147\" width=\"21\" height=\"21\"/>\n      <rect x=\"175\" y=\"147\" width=\"21\" height=\"7\"/><rect x=\"77\" y=\"168\" width=\"28\" height=\"14\"/><rect x=\"112\" y=\"161\" width=\"14\" height=\"28\"/>\n      <rect x=\"133\" y=\"175\" width=\"21\" height=\"14\"/><rect x=\"168\" y=\"168\" width=\"14\" height=\"28\"/><rect x=\"189\" y=\"168\" width=\"7\" height=\"21\"/>\n      <rect x=\"70\" y=\"189\" width=\"21\" height=\"7\"/><rect x=\"105\" y=\"189\" width=\"7\" height=\"7\"/><rect x=\"133\" y=\"189\" width=\"14\" height=\"7\"/>\n    </g>\n  </svg>"
+}

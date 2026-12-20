@@ -1,0 +1,255 @@
+"""双引擎浏览器管理器（Camoufox 主攻 CF + 系统 Chromium 主攻阿里云滑块/Chrome 站）。"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import time
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+from .solvers import DEFAULT_UA
+
+STEALTH_INIT_SCRIPT = """
+Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+window.chrome = window.chrome || { runtime: {} };
+Object.defineProperty(navigator, 'languages', { get: () => ['zh-CN', 'zh', 'en-US', 'en'] });
+"""
+
+
+def _detect_chromium() -> str | None:
+    env_path = os.environ.get("ORBIT_CHROMIUM_PATH") or os.environ.get("CHROMIUM_PATH")
+    if env_path and Path(env_path).exists():
+        return env_path
+    for cand in (
+        "/usr/bin/chromium",
+        "/usr/bin/chromium-browser",
+        "/usr/bin/google-chrome",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
+    ):
+        if Path(cand).exists():
+            return cand
+    return shutil.which("chromium") or shutil.which("google-chrome")
+
+
+def _parse_proxy(proxy_url: str | None) -> dict[str, str] | None:
+    if not proxy_url:
+        return None
+    u = urlparse(proxy_url)
+    if not u.scheme or not u.hostname:
+        return None
+    server = f"{u.scheme}://{u.hostname}" + (f":{u.port}" if u.port else "")
+    out: dict[str, str] = {"server": server}
+    if u.username:
+        out["username"] = u.username
+    if u.password:
+        out["password"] = u.password
+    return out
+
+
+class BrowserHandle:
+    """暴露给插件的统一浏览器会话句柄。"""
+
+    def __init__(self, *, engine: str, context: Any, state_path: Path | None) -> None:
+        self.engine = engine
+        self.context = context
+        self._state_path = state_path
+        self._pages: list[Any] = []
+
+    def new_page(self) -> Any:
+        page = self.context.new_page()
+        self._pages.append(page)
+        return page
+
+    def open(self, url: str, *, wait_until: str = "domcontentloaded", timeout: int = 30000) -> Any:
+        page = self.new_page()
+        page.goto(url, wait_until=wait_until, timeout=timeout)
+        return page
+
+    def post_form(
+        self,
+        url: str,
+        form: dict[str, str],
+        *,
+        headers: dict[str, str] | None = None,
+        timeout: int = 20000,
+    ) -> Any:
+        resp = self.context.request.post(url, form=form, headers=headers or {}, timeout=timeout)
+        return resp.json()
+
+    def save_state(self) -> None:
+        if not self._state_path:
+            return
+        self._state_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self._state_path.with_suffix(".tmp")
+        self.context.storage_state(path=str(tmp))
+        if os.name == "posix":
+            os.chmod(tmp, 0o600)
+        os.replace(tmp, self._state_path)
+        if os.name == "posix":
+            os.chmod(self._state_path, 0o600)
+
+
+class BrowserManager:
+    """按需拉起 Camoufox 或系统 Chromium，Linux 无头环境自动挂接 Xvfb，退出彻底释放内存。"""
+
+    def __init__(
+        self,
+        *,
+        engine: str = "camoufox",
+        proxy_url: str | None = None,
+        state_path: Path | None = None,
+        headless: bool = True,
+        user_agent: str = DEFAULT_UA,
+        logger: Any = None,
+    ) -> None:
+        self.engine = (engine or "camoufox").lower()
+        self.proxy_url = proxy_url
+        self.state_path = state_path
+        self.headless = headless
+        self.user_agent = user_agent
+        self._log = logger
+        self._pw: Any = None
+        self._browser: Any = None
+        self._context: Any = None
+        self._camoufox_cm: Any = None
+        self._xvfb_proc: subprocess.Popen[bytes] | None = None
+        self._old_display: str | None = None
+
+    def _ensure_xvfb_if_linux(self) -> None:
+        if os.name != "posix" or os.environ.get("DISPLAY"):
+            return
+        xvfb = shutil.which("Xvfb")
+        if not xvfb:
+            return
+        display_num = 90 + (os.getpid() % 90)
+        display = f":{display_num}"
+        self._xvfb_proc = subprocess.Popen(
+            [xvfb, display, "-screen", "0", "1280x900x24", "-nolisten", "tcp"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self._old_display = os.environ.get("DISPLAY")
+        os.environ["DISPLAY"] = display
+        time.sleep(0.35)
+
+    def __enter__(self) -> BrowserHandle:
+        proxy_cfg = _parse_proxy(self.proxy_url)
+
+        if self.engine == "camoufox":
+            try:
+                from camoufox.sync_api import Camoufox
+
+                self._ensure_xvfb_if_linux()
+                use_virtual = bool(self._xvfb_proc) or (os.name == "posix" and bool(os.environ.get("DISPLAY")))
+                camo_kwargs: dict[str, Any] = {
+                    "headless": False if use_virtual else self.headless,
+                    "humanize": True,
+                }
+                if proxy_cfg:
+                    camo_kwargs["proxy"] = proxy_cfg
+                self._camoufox_cm = Camoufox(**camo_kwargs)
+                self._browser = self._camoufox_cm.__enter__()
+                ctx_kwargs: dict[str, Any] = {
+                    "viewport": {"width": 1280, "height": 860},
+                    "locale": "zh-CN",
+                    "timezone_id": "Asia/Shanghai",
+                }
+                if self.state_path and self.state_path.exists():
+                    ctx_kwargs["storage_state"] = str(self.state_path)
+                self._context = self._browser.new_context(**ctx_kwargs)
+                if self._log:
+                    self._log.info("已启动 Camoufox 浏览器引擎")
+                return BrowserHandle(engine="camoufox", context=self._context, state_path=self.state_path)
+            except Exception as exc:
+                if self._log:
+                    self._log.warn(f"Camoufox 启动失败 ({exc})，自动回退至 Chromium 引擎")
+                self._cleanup_camoufox()
+                self.engine = "chromium"
+
+        # Chromium 引擎
+        from playwright.sync_api import sync_playwright
+
+        self._pw = sync_playwright().start()
+        launch_kwargs: dict[str, Any] = {
+            "headless": self.headless,
+            "args": [
+                "--no-sandbox",
+                "--disable-setuid-sandbox",
+                "--disable-dev-shm-usage",
+                "--disable-gpu",
+                "--disable-blink-features=AutomationControlled",
+                "--disable-extensions",
+                "--no-first-run",
+                "--mute-audio",
+                "--window-size=1280,860",
+            ],
+        }
+        exe = _detect_chromium()
+        if exe:
+            launch_kwargs["executable_path"] = exe
+        if proxy_cfg:
+            launch_kwargs["proxy"] = proxy_cfg
+
+        self._browser = self._pw.chromium.launch(**launch_kwargs)
+        ctx_kwargs = {
+            "viewport": {"width": 1280, "height": 860},
+            "locale": "zh-CN",
+            "timezone_id": "Asia/Shanghai",
+            "user_agent": self.user_agent,
+        }
+        if self.state_path and self.state_path.exists():
+            ctx_kwargs["storage_state"] = str(self.state_path)
+        self._context = self._browser.new_context(**ctx_kwargs)
+        self._context.add_init_script(STEALTH_INIT_SCRIPT)
+        if self._log:
+            self._log.info(f"已启动 Chromium 浏览器引擎 ({exe or 'playwright-default'})")
+        return BrowserHandle(engine="chromium", context=self._context, state_path=self.state_path)
+
+    def _cleanup_camoufox(self) -> None:
+        if self._context is not None:
+            try:
+                self._context.close()
+            except Exception:
+                pass
+            self._context = None
+        if self._camoufox_cm is not None:
+            try:
+                self._camoufox_cm.__exit__(None, None, None)
+            except Exception:
+                pass
+            self._camoufox_cm = None
+            self._browser = None
+
+    def __exit__(self, *_: object) -> None:
+        self._cleanup_camoufox()
+        if self._browser is not None:
+            try:
+                self._browser.close()
+            except Exception:
+                pass
+            self._browser = None
+        if self._pw is not None:
+            try:
+                self._pw.stop()
+            except Exception:
+                pass
+            self._pw = None
+        if self._xvfb_proc is not None:
+            try:
+                self._xvfb_proc.terminate()
+                self._xvfb_proc.wait(timeout=3)
+            except Exception:
+                try:
+                    self._xvfb_proc.kill()
+                except Exception:
+                    pass
+            self._xvfb_proc = None
+            if self._old_display is None:
+                os.environ.pop("DISPLAY", None)
+            else:
+                os.environ["DISPLAY"] = self._old_display

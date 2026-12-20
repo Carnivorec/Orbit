@@ -1,0 +1,6 @@
+# 复制到 /etc/caddy/Caddyfile 末尾后执行 caddy reload --config /etc/caddy/Caddyfile
+orbit.carnivoretech.com {
+    reverse_proxy 127.0.0.1:18780 {
+        flush_interval -1
+    }
+}

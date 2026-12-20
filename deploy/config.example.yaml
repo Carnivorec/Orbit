@@ -1,0 +1,19 @@
+server:
+  host: 127.0.0.1
+  port: 18780
+  console_origin: https://orbit.carnivoretech.com
+  secure_cookie: true
+  trusted_proxies:
+    - 127.0.0.1
+    - ::1
+
+paths:
+  data_dir: ./data
+  tasks_dir: ./tasks
+  logs_dir: ./logs
+
+runtime:
+  timezone: Asia/Shanghai
+  browser_max_concurrency: 1
+  task_timeout_sec: 240
+  screenshot_retention_days: 14

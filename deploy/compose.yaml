@@ -1,0 +1,20 @@
+services:
+  orbit:
+    image: ghcr.io/carnivorec/orbit:main
+    container_name: orbit
+    restart: unless-stopped
+    network_mode: host
+    shm_size: "512m"
+    environment:
+      TZ: Asia/Shanghai
+      ORBIT_CONFIG: /config/config.yaml
+    volumes:
+      - ./config.yaml:/config/config.yaml:ro
+      - ./data:/config/data
+      - ./tasks:/config/tasks
+      - ./logs:/config/logs
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:18780/api/health', timeout=5)\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
