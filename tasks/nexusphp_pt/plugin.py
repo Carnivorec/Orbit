@@ -23,8 +23,8 @@ from orbit_sdk import TaskContext, TaskResult
 META = {
     "id": "nexusphp_pt",
     "name": "NexusPHP 通用 PT 保号签到",
-    "version": "2.2.0",
-    "description": "统一支持账密自动登录（AGSV / M-Team）、会话签到遇盾自动切 Camoufox（不可躺 / PTTime / KamePT）、U2 问答签到（可选视觉模型识图）与 Gazelle 保号（JPopsuki）。",
+    "version": "2.3.0",
+    "description": "统一支持账密自动登录（AGSV / M-Team）、会话签到遇盾自动切 Camoufox（不可躺 / PTTime / KamePT）、U2 问答签到（支持 Responses API 与 Chat Completions 视觉识图）与 Gazelle 保号（JPopsuki）。",
     "needs_browser": True,
     "default_engine": "camoufox",
     "default_cron": "25 6 * * *",
@@ -287,6 +287,33 @@ def _highlight_u2_marker(image: bytes) -> tuple[bytes, str]:
         return image, "未能预定位，请直接观察图中的半透明圆点"
 
 
+def _extract_vision_text(data: dict[str, Any]) -> str:
+    """兼容提取 OpenAI Responses API 与 Chat Completions API 返回文本。"""
+    if isinstance(data.get("output_text"), str) and data["output_text"].strip():
+        return data["output_text"]
+    output = data.get("output")
+    if isinstance(output, list):
+        chunks: list[str] = []
+        for item in output:
+            if not isinstance(item, dict):
+                continue
+            for block in item.get("content") or []:
+                if isinstance(block, dict) and isinstance(block.get("text"), str):
+                    chunks.append(block["text"])
+        if chunks:
+            return "\n".join(chunks)
+    choices = data.get("choices")
+    if isinstance(choices, list) and choices:
+        msg = choices[0].get("message") if isinstance(choices[0], dict) else None
+        if isinstance(msg, dict):
+            content = msg.get("content")
+            if isinstance(content, str):
+                return content
+            if isinstance(content, list):
+                return "\n".join(str(b.get("text") or "") for b in content if isinstance(b, dict))
+    return ""
+
+
 def _solve_u2_vision(
     ctx: TaskContext,
     image_bytes: bytes,
@@ -296,44 +323,81 @@ def _solve_u2_vision(
     api_key: str,
     model: str,
 ) -> int | None:
-    """调用 OpenAI 兼容视觉接口进行 U2 4 选 1 识图，失败返回 None 供随机兜底。"""
+    """调用现代视觉接口（自动适配 OpenAI Responses API 与 Chat Completions / Gemini 兼容端点），失败返回 None 供随机兜底。"""
     highlighted, marker = _highlight_u2_marker(image_bytes)
     b64 = base64.b64encode(highlighted).decode("ascii")
     mime = "image/png" if highlighted.startswith(b"\x89PNG") else "image/jpeg"
-    prompt = (
+    data_url = f"data:{mime};base64,{b64}"
+    system_prompt = "你是严谨的动漫海报视觉识别助手。先定位圆点所在海报并比对候选作品，最后一行只输出 FINAL=编号。"
+    user_prompt = (
         "这是 U2 动漫花园签到验证图，由多张动漫作品海报拼贴而成，半透明圆形斑点是目标标记。"
         "请先准确定位圆点落在哪一张海报上，不要被其他海报上的文字误导；再根据该海报的角色、画风、标题线索与以下候选作品逐一比对。"
         f"程序预定位提示：{marker}（如果图上有红圈与十字线，它们标记的就是目标圆点位置）。"
         "可简短分析，最后一行必须严格输出 FINAL=编号（1 到 4）；确实无法判断输出 FINAL=0。\n"
         + "\n".join(f"{i + 1}. {opt}" for i, opt in enumerate(options))
     )
-    base = api_base.strip().rstrip("/")
-    endpoint = base if base.endswith("/chat/completions") else f"{base}/chat/completions"
-    payload = {
-        "model": model.strip() or "gpt-4.1-mini",
-        "temperature": 0,
-        "max_tokens": 256,
-        "messages": [
-            {"role": "system", "content": "你是严谨的动漫海报视觉识别助手，最后一行只输出 FINAL=编号。"},
-            {
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": prompt},
-                    {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
-                ],
-            },
-        ],
-    }
+
+    model_name = model.strip() or "gpt-6-luna"
+    base = (api_base.strip() or "https://api.openai.com/v1").rstrip("/")
+    use_responses = base.endswith("/responses") or (
+        not base.endswith("/chat/completions") and "api.openai.com" in base.lower()
+    )
+    if base.endswith("/responses") or base.endswith("/chat/completions"):
+        endpoint = base
+    elif use_responses:
+        endpoint = f"{base}/responses"
+    else:
+        endpoint = f"{base}/chat/completions"
+
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+
+    def _build_payload(as_responses: bool, *, legacy_max_tokens: bool = False) -> dict[str, Any]:
+        if as_responses:
+            return {
+                "model": model_name,
+                "instructions": system_prompt,
+                "input": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "input_text", "text": user_prompt},
+                            {"type": "input_image", "image_url": data_url, "detail": "high"},
+                        ],
+                    }
+                ],
+                "max_output_tokens": 2048,
+            }
+        body: dict[str, Any] = {
+            "model": model_name,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": user_prompt},
+                        {"type": "image_url", "image_url": {"url": data_url, "detail": "high"}},
+                    ],
+                },
+            ],
+        }
+        body["max_tokens" if legacy_max_tokens else "max_completion_tokens"] = 2048
+        return body
+
     for attempt in range(1, 3):
         try:
-            with httpx.Client(timeout=45.0, follow_redirects=True) as client:
-                resp = client.post(endpoint, json=payload, headers=headers)
+            with httpx.Client(timeout=50.0, follow_redirects=True) as client:
+                resp = client.post(endpoint, json=_build_payload(use_responses), headers=headers)
+                # 若中转站不支持 /responses，自动回退 /chat/completions；若旧中转拒收 max_completion_tokens，自动回退 max_tokens
+                if resp.status_code in (404, 405) and use_responses and not base.endswith("/responses"):
+                    use_responses = False
+                    endpoint = f"{base}/chat/completions"
+                    resp = client.post(endpoint, json=_build_payload(False), headers=headers)
+                if resp.status_code == 400 and not use_responses and "max_completion_tokens" in resp.text:
+                    resp = client.post(endpoint, json=_build_payload(False, legacy_max_tokens=True), headers=headers)
             if resp.status_code >= 400:
-                ctx.log.warning(f"U2 视觉接口第 {attempt} 次返回 HTTP {resp.status_code}")
+                ctx.log.warning(f"U2 视觉接口第 {attempt} 次返回 HTTP {resp.status_code}: {resp.text[:180]}")
                 continue
-            data = resp.json()
-            content = str(data["choices"][0]["message"]["content"] or "")
+            content = _extract_vision_text(resp.json())
             m = re.search(r"FINAL\s*[:=]\s*(\d+)", content, flags=re.I)
             if m:
                 idx = int(m.group(1)) - 1
@@ -367,7 +431,7 @@ def _run_u2_showup(ctx: TaskContext, site_url: str) -> TaskResult:
 
     vision_key = ctx.secrets.get("vision_api_key", "").strip()
     vision_base = str(ctx.config.get("vision_api_base") or "https://api.openai.com/v1").strip()
-    vision_model = str(ctx.config.get("vision_model") or "gpt-4.1-mini").strip()
+    vision_model = str(ctx.config.get("vision_model") or "gpt-6-luna").strip()
 
     chosen_idx: int | None = None
     used_vision = False
