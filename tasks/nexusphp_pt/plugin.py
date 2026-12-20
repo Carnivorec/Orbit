@@ -23,7 +23,7 @@ from orbit_sdk import TaskContext, TaskResult
 META = {
     "id": "nexusphp_pt",
     "name": "NexusPHP 通用 PT 保号签到",
-    "version": "2.3.0",
+    "version": "2.3.1",
     "description": "统一支持账密自动登录（AGSV / M-Team）、会话签到遇盾自动切 Camoufox（不可躺 / PTTime / KamePT）、U2 问答签到（支持 Responses API 与 Chat Completions 视觉识图）与 Gazelle 保号（JPopsuki）。",
     "needs_browser": True,
     "default_engine": "camoufox",
@@ -322,8 +322,8 @@ def _solve_u2_vision(
     api_base: str,
     api_key: str,
     model: str,
-) -> int | None:
-    """调用现代视觉接口（自动适配 OpenAI Responses API 与 Chat Completions / Gemini 兼容端点），失败返回 None 供随机兜底。"""
+) -> tuple[int | None, str]:
+    """调用现代视觉接口（自动适配 OpenAI Responses API 与 Chat Completions / Gemini 兼容端点），失败返回 (None, 简短原因) 供随机兜底。"""
     highlighted, marker = _highlight_u2_marker(image_bytes)
     b64 = base64.b64encode(highlighted).decode("ascii")
     mime = "image/png" if highlighted.startswith(b"\x89PNG") else "image/jpeg"
@@ -383,6 +383,7 @@ def _solve_u2_vision(
         body["max_tokens" if legacy_max_tokens else "max_completion_tokens"] = 2048
         return body
 
+    fallback_reason = "识图未能确定选项"
     for attempt in range(1, 3):
         try:
             with httpx.Client(timeout=50.0, follow_redirects=True) as client:
@@ -396,6 +397,12 @@ def _solve_u2_vision(
                     resp = client.post(endpoint, json=_build_payload(False, legacy_max_tokens=True), headers=headers)
             if resp.status_code >= 400:
                 ctx.log.warning(f"U2 视觉接口第 {attempt} 次返回 HTTP {resp.status_code}: {resp.text[:180]}")
+                if resp.status_code in (401, 403):
+                    return None, f"识图 Key 失效或无权限 HTTP {resp.status_code}"
+                if resp.status_code == 429:
+                    fallback_reason = "识图额度不足或限流 HTTP 429"
+                else:
+                    fallback_reason = f"识图接口报错 HTTP {resp.status_code}"
                 continue
             content = _extract_vision_text(resp.json())
             m = re.search(r"FINAL\s*[:=]\s*(\d+)", content, flags=re.I)
@@ -403,11 +410,13 @@ def _solve_u2_vision(
                 idx = int(m.group(1)) - 1
                 if 0 <= idx < len(options):
                     ctx.log.info(f"U2 视觉识图命中选项 #{idx + 1}（{marker}）: {options[idx][:48]}")
-                    return idx
+                    return idx, ""
+            fallback_reason = "识图模型未给出确定选项"
             ctx.log.warning(f"U2 视觉模型第 {attempt} 次未给出确定选项，重试中")
         except Exception as exc:
+            fallback_reason = f"识图调用异常 {type(exc).__name__}"
             ctx.log.warning(f"U2 视觉识图第 {attempt} 次调用异常: {exc}")
-    return None
+    return None, fallback_reason
 
 
 def _run_u2_showup(ctx: TaskContext, site_url: str) -> TaskResult:
@@ -435,13 +444,14 @@ def _run_u2_showup(ctx: TaskContext, site_url: str) -> TaskResult:
 
     chosen_idx: int | None = None
     used_vision = False
+    vision_fallback_reason = ""
     if vision_key and img_src:
         try:
             img_url = urljoin(site_url + "/", img_src)
             r_img = ctx.http.get(img_url, cookies=cookies, headers={"Referer": showup_url})
             if r_img.status_code == 200 and len(r_img.content) > 200:
                 ctx.log.info(f"已获取 U2 验证图（{len(r_img.content)} 字节），调用视觉模型 {vision_model} 识别")
-                chosen_idx = _solve_u2_vision(
+                chosen_idx, vision_fallback_reason = _solve_u2_vision(
                     ctx,
                     r_img.content,
                     [v for _, v in captchas],
@@ -451,9 +461,13 @@ def _run_u2_showup(ctx: TaskContext, site_url: str) -> TaskResult:
                 )
                 used_vision = chosen_idx is not None
             else:
+                vision_fallback_reason = f"验证图下载失败 HTTP {r_img.status_code}"
                 ctx.log.warning(f"U2 验证图下载异常 (HTTP {r_img.status_code})，回退随机选项")
         except Exception as exc:
+            vision_fallback_reason = f"识图异常 {type(exc).__name__}"
             ctx.log.warning(f"U2 视觉识图流程异常 ({exc})，回退随机选项")
+    elif vision_key and not img_src:
+        vision_fallback_reason = "未解析到验证图地址"
     elif not vision_key:
         ctx.log.info("未配置视觉识图 API Key，使用默认随机选项完成保号签到")
 
@@ -486,8 +500,11 @@ def _run_u2_showup(ctx: TaskContext, site_url: str) -> TaskResult:
         return TaskResult.failed("U2 签到提交后仍显示待签到状态，可能题目已过期，请重跑一次")
 
     summary = parse_u2_showup_result(r_post.text + "\n" + check_html, already=False)
+    if vision_fallback_reason:
+        summary = f"{summary} · 已回退随机（{vision_fallback_reason}）"
     ctx.log.info(f"U2 签到完成: {summary}")
-    return TaskResult.ok(summary, slot_tag="U2 · 视觉识图" if used_vision else "U2 · 随机保号")
+    slot_tag = "U2 · 视觉识图" if used_vision else ("U2 · 识图回退" if vision_fallback_reason else "U2 · 随机保号")
+    return TaskResult.ok(summary, slot_tag=slot_tag)
 
 
 def _run_mteam(ctx: TaskContext, site_url: str, username: str, password: str, totp_secret: str) -> TaskResult:
