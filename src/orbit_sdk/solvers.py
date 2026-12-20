@@ -133,16 +133,24 @@ class Solvers:
             state = page.evaluate(
                 """() => {
                     const title = (document.title || '').toLowerCase();
-                    const isChallenge = title.includes('just a moment') || title.includes('请稍候') || title.includes('attention required');
+                    const bodyTxt = (document.body?.innerText || '').slice(0, 600);
+                    const isChallenge =
+                        title.includes('just a moment') ||
+                        title.includes('请稍候') ||
+                        title.includes('安全验证') ||
+                        title.includes('attention required') ||
+                        bodyTxt.includes('正在进行安全验证') ||
+                        bodyTxt.includes('请验证您是真人') ||
+                        bodyTxt.includes('Verify you are human');
                     const inputs = Array.from(document.querySelectorAll('input[name="cf-turnstile-response"]'));
                     const tokenLen = inputs.reduce((m, el) => Math.max(m, (el.value || '').trim().length), 0);
                     return { isChallenge, inputCount: inputs.length, tokenLen };
                 }"""
             )
-            if state["tokenLen"] > 20:
+            if state["tokenLen"] > 20 and not state["isChallenge"]:
                 self._log.info(f"Turnstile 验证通过 (token_len={state['tokenLen']})")
                 return True
-            if not state["isChallenge"] and state["inputCount"] == 0 and (time.monotonic() - start) > 3.5:
+            if not state["isChallenge"] and state["inputCount"] == 0 and (time.monotonic() - start) > 3.0:
                 return True
 
             elapsed = time.monotonic() - start
@@ -169,20 +177,32 @@ class Solvers:
                 box = el.bounding_box()
             except Exception:
                 continue
-            if not box or box["width"] < 40 or box["height"] < 40:
+            if not box or box["width"] < 30 or box["height"] < 30:
                 continue
             area = box["width"] * box["height"]
             if area > best_area:
                 best_area = area
                 best_box = box
 
-        # 兜底策略（源自泡芙方案）：按外层普通 DOM 容器尺寸（宽 ~300, 高 60~80）定位
+        # 策略 2：通过 input[name="cf-turnstile-response"] 就近定位外层容器（适配封闭 shadow root 中文验证页）
         if best_box is None:
             cand = page.evaluate(
                 """() => {
+                    const inp = document.querySelector('input[name="cf-turnstile-response"]');
+                    if (inp) {
+                        let cur = inp.parentElement;
+                        for (let i = 0; i < 6 && cur; i++) {
+                            const r = cur.getBoundingClientRect();
+                            if (r.width >= 200 && r.width <= 460 && r.height >= 48 && r.height <= 120) {
+                                return { x: r.x, y: r.y, width: r.width, height: r.height };
+                            }
+                            cur = cur.parentElement;
+                        }
+                    }
+                    // 策略 3：整页按 Turnstile 典型容器尺寸筛选（兼容宽 240~380, 高 52~95）
                     for (const el of document.querySelectorAll('div, iframe')) {
                         const r = el.getBoundingClientRect();
-                        if (r.width >= 260 && r.width <= 360 && r.height >= 58 && r.height <= 90 && r.top >= 0) {
+                        if (r.width >= 240 && r.width <= 380 && r.height >= 52 && r.height <= 95 && r.top >= 40 && r.left >= 0) {
                             return { x: r.x, y: r.y, width: r.width, height: r.height };
                         }
                     }

@@ -148,7 +148,11 @@ class BrowserManager:
                 use_virtual = bool(self._xvfb_proc) or (os.name == "posix" and bool(os.environ.get("DISPLAY")))
                 camo_kwargs: dict[str, Any] = {
                     "headless": False if use_virtual else self.headless,
-                    "humanize": True,
+                    "humanize": False,
+                    "os": "linux",
+                    "canvas_noise": False,
+                    "geoip": False,
+                    "i_know_what_im_doing": True,
                 }
                 if proxy_cfg:
                     camo_kwargs["proxy"] = proxy_cfg

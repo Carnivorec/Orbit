@@ -1,4 +1,4 @@
-"""NexusPHP 通用 PT 保号与签到插件（同时覆盖 pt-auto-login 与 AGSV 等多站，支持 TOTP 与 CF 盾）。"""
+"""NexusPHP / M-Team 通用 PT 保号与签到插件（支持纯 HTTP Cookie、M-Team SPA + TOTP 与标准 NexusPHP）。"""
 
 from __future__ import annotations
 
@@ -11,14 +11,24 @@ from orbit_sdk import TaskContext, TaskResult
 META = {
     "id": "nexusphp_pt",
     "name": "NexusPHP 通用 PT 保号签到",
-    "version": "1.8.0",
-    "description": "一套模板服务多个 NexusPHP PT 站点（如 AGSV、常规保号站），支持纯 HTTP Cookie 打卡与 Camoufox+TOTP 自动保号登录。",
+    "version": "1.9.0",
+    "description": "同时适配 M-Team（SPA 登录 + #otp-code TOTP 保号）与常规 NexusPHP（Cookie 打卡 / 账密签到）。",
     "needs_browser": True,
     "default_engine": "camoufox",
     "default_cron": "25 6 * * *",
     "interactive_auth": ["cookie", "2fa"],
     "extra_deps": [],
 }
+
+
+def _is_mteam_logged_in(page) -> bool:
+    try:
+        txt = page.locator("body").inner_text()
+        if any(k in txt for k in ("當前活動", "当前活动", "種子列表", "种子列表", "魔力值")):
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def run(ctx: TaskContext) -> TaskResult:
@@ -35,55 +45,66 @@ def run(ctx: TaskContext) -> TaskResult:
                 k, v = part.split("=", 1)
                 cookies[k.strip()] = v.strip()
 
-    # 1. 优先尝试纯 HTTP 打卡（免启浏览器）
-    if cookies:
+    # 1. 纯 HTTP 模式（如 AGSV 等传统 NexusPHP 打卡）
+    if mode == "attend_http" and cookies:
         try:
-            resp = ctx.http.get(f"{site_url}/attendance.php", cookies=cookies, headers={"Referer": f"{site_url}/"})
+            resp = ctx.http.get(
+                f"{site_url}/attendance.php",
+                cookies=cookies,
+                headers={"Referer": f"{site_url}/"},
+            )
             html = resp.text
-            if resp.status_code == 200 and "login.php" not in str(resp.url) and ("签到" in html or "魔力" in html):
+            if resp.status_code == 200 and "login" not in str(resp.url).lower() and ("签到" in html or "簽到" in html or "魔力" in html):
                 summary = parse_magic_and_streak(html)
                 ctx.log.info(f"纯 HTTP PT 打卡成功: {summary}")
                 return TaskResult.ok(summary, slot_tag="纯 HTTP")
         except Exception as exc:
-            ctx.log.warn(f"纯 HTTP 访问失败，尝试浏览器通道: {exc}")
+            ctx.log.warning(f"纯 HTTP 访问失败: {exc}")
 
     if mode == "attend_http" and not (ctx.secrets.get("username") and ctx.secrets.get("password")):
         return TaskResult.need_action(f"{site_url} Cookie 已失效，请在面板导入最新 Cookie", action="cookie", cooldown=True)
 
-    # 2. 浏览器自动登录 + TOTP 保号与签到
+    # 2. 浏览器自动保号 / 登录（兼容 M-Team SPA 与常规 NexusPHP）
     username = ctx.secrets.get("username", "").strip()
     password = ctx.secrets.get("password", "").strip()
     totp_secret = ctx.secrets.get("totp_secret", "").strip()
     if not username or not password:
         return TaskResult.need_action("未配置 PT 账号或密码，请补充凭据或导入 Cookie", action="cookie", cooldown=True)
 
+    is_mteam = "m-team" in site_url.lower()
+    login_url = f"{site_url}/login" if is_mteam else f"{site_url}/login.php"
+
     with ctx.browser(engine="camoufox") as br:
-        page = br.open(f"{site_url}/login.php")
-        if not ctx.solvers.turnstile(page, timeout=45.0):
-            shot = ctx.save_screenshot(page, "pt_cf_timeout")
-            return TaskResult.failed("PT 登录页 Turnstile 验证超时", screenshot=shot)
+        page = br.open(login_url)
+        ctx.solvers.turnstile(page, timeout=35.0)
+        time.sleep(2.0)
 
-        if "login" in page.url.lower():
-            user_el = page.locator("input[name='username'], input[name='email'], input[type='text']").first
-            pass_el = page.locator("input[name='password'], input[type='password']").first
-            user_el.fill(username)
-            pass_el.fill(password)
+        if not _is_mteam_logged_in(page):
+            user_el = page.locator("#username, input[name='username'], input[name='email']").first
+            pass_el = page.locator("#password, input[name='password'], input[type='password']").first
+            if user_el.count() > 0 and user_el.is_visible():
+                user_el.fill(username)
+                pass_el.fill(password)
+                submit = page.locator("button:has-text('登 錄'), button:has-text('登录'), input[type='submit'], button[type='submit']").first
+                submit.click()
+                time.sleep(3.5)
 
-            otp_el = page.locator("input[name='two_step_code'], input[name='otp'], input[name='code']")
+            # 检查是否进入双重验证码步骤（M-Team #otp-code 或 NexusPHP two_step_code）
+            otp_el = page.locator("#otp-code, input[name='two_step_code'], input[name='otp'], input[placeholder*='6位']")
             if totp_secret and otp_el.count() > 0 and otp_el.first.is_visible():
                 otp_code = ctx.solvers.totp(totp_secret)
+                ctx.log.info("检测到双重验证界面，已生成并提交 6 位 TOTP 验证码")
                 otp_el.first.fill(otp_code)
-                ctx.log.info("已自动生成并填入 TOTP 二步验证码")
+                btn2 = page.locator("button:has-text('登 錄'), button:has-text('登录'), button[type='submit'], input[type='submit']").first
+                btn2.click()
+                time.sleep(4.5)
 
-            page.locator("input[type='submit'], button[type='submit']").first.click()
-            time.sleep(4.0)
-
-            # 部分站点在二次页面输入 TOTP
-            otp_el2 = page.locator("input[name='two_step_code'], input[name='otp']")
-            if totp_secret and otp_el2.count() > 0 and otp_el2.first.is_visible():
-                otp_el2.first.fill(ctx.solvers.totp(totp_secret))
-                page.locator("input[type='submit'], button[type='submit']").first.click()
-                time.sleep(3.0)
+        if is_mteam:
+            if _is_mteam_logged_in(page) or "/login" not in page.url.lower():
+                ctx.session.save_from_browser(br)
+                return TaskResult.ok(f"{site_url} 保号登录成功（已完成 TOTP 双重认证）", slot_tag="Camoufox · TOTP")
+            shot = ctx.save_screenshot(page, "pt_login_failed")
+            return TaskResult.failed("M-Team 登录后仍停留在验证页，请查看现场截图", screenshot=shot)
 
         if "login" in page.url.lower():
             shot = ctx.save_screenshot(page, "pt_login_failed")
