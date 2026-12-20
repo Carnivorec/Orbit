@@ -392,6 +392,8 @@ def create_app(config: OrbitConfig | None = None) -> FastAPI:
             return await engine.start_qr_rescue(job_id, app=body.app)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
 

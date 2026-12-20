@@ -325,8 +325,11 @@
   min-height: 195px;
 }
 .segments {
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   margin: 18px 0 22px;
+}
+.rescue-single {
+  margin-top: 18px;
 }
 .segments button {
   gap: 5px;

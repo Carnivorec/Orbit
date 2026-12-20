@@ -435,8 +435,7 @@
         "totp_secret"
       ],
       "interactive_auth": [
-        "cookie",
-        "2fa"
+        "cookie"
       ],
       "cooldown_reason": null,
       "latest_run_id": "run-job-agsvpt",
@@ -723,13 +722,12 @@
       "default_engine": "camoufox",
       "default_cron": "25 6 * * *",
       "interactive_auth": [
-        "cookie",
-        "2fa"
+        "cookie"
       ],
       "extra_deps": [],
       "updated_at": "2026-12-15 11:30",
       "files": {
-        "plugin.py": "\"\"\"NexusPHP 通用 PT 签到与保号入口\"\"\"\nfrom orbit_sdk import TaskContext, TaskResult\nfrom .parsers import parse_magic_points\n\nMETA = {\n    \"id\": \"nexusphp_pt\",\n    \"name\": \"NexusPHP 通用 PT 保号签到\",\n    \"needs_browser\": True,\n    \"default_engine\": \"camoufox\",\n    \"default_cron\": \"25 6 * * *\",\n    \"interactive_auth\": [\"cookie\", \"2fa\"],\n}\n\n\ndef run(ctx: TaskContext) -> TaskResult:\n    url = ctx.config[\"site_url\"].rstrip(\"/\")\n    resp = ctx.http.get(f\"{url}/attendance.php\")\n    if \"attendance\" not in resp.text and ctx.secrets.get(\"totp_secret\"):\n        otp = ctx.solvers.totp(ctx.secrets[\"totp_secret\"])\n        ctx.log.info(f\"已生成 TOTP 动态码 ({len(otp)} 位)\")\n    magic = parse_magic_points(resp.text)\n    return TaskResult.ok(f\"签到成功 · 魔力值 {magic}\")\n",
+        "plugin.py": "\"\"\"NexusPHP 通用 PT 签到与保号入口\"\"\"\nfrom orbit_sdk import TaskContext, TaskResult\nfrom .parsers import parse_magic_points\n\nMETA = {\n    \"id\": \"nexusphp_pt\",\n    \"name\": \"NexusPHP 通用 PT 保号签到\",\n    \"needs_browser\": True,\n    \"default_engine\": \"camoufox\",\n    \"default_cron\": \"25 6 * * *\",\n    \"interactive_auth\": [\"cookie\"],\n}\n\n\ndef run(ctx: TaskContext) -> TaskResult:\n    url = ctx.config[\"site_url\"].rstrip(\"/\")\n    resp = ctx.http.get(f\"{url}/attendance.php\")\n    if \"attendance\" not in resp.text and ctx.secrets.get(\"totp_secret\"):\n        otp = ctx.solvers.totp(ctx.secrets[\"totp_secret\"])\n        ctx.log.info(f\"已生成 TOTP 动态码 ({len(otp)} 位)\")\n    magic = parse_magic_points(resp.text)\n    return TaskResult.ok(f\"签到成功 · 魔力值 {magic}\")\n",
         "parsers.py": "import re\n\ndef parse_magic_points(html: str) -> str:\n    m = re.search(r\"魔力值[^0-9]*([0-9,]+(?:\\.[0-9]+)?)\", html)\n    return m.group(1) if m else \"未知\"\n",
         "config_schema.json": "{\n  \"fields\": [\n    { \"key\": \"site_url\", \"label\": \"站点地址\", \"type\": \"url\", \"required\": true },\n    { \"key\": \"cookie\", \"label\": \"会话 Cookie\", \"type\": \"secret\", \"required\": false },\n    { \"key\": \"totp_secret\", \"label\": \"TOTP 密钥\", \"type\": \"secret\", \"required\": false }\n  ]\n}\n"
       },

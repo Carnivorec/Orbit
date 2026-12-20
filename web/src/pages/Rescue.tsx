@@ -6,8 +6,8 @@ import { Loading, Modal, useAction } from '../components/ui'
 import { runJob, updateJobs } from '../components/job'
 
 const methods = [
-  { id: 'qr', label: '扫码登录', Icon: QrCode },
-  { id: '2fa', label: '短信 / 2FA', Icon: KeyRound },
+  { id: 'qr', label: '115 扫码登录', Icon: QrCode },
+  { id: '2fa', label: '一次性验证码', Icon: KeyRound },
   { id: 'cookie', label: '粘贴 Cookie', Icon: Cookie },
 ] as const
 const hints = {
@@ -60,11 +60,13 @@ function QRPanel({ job, done }: { job: Job; done: () => void }) {
   return (
     <div className="qr">
       <label>
-        扫码终端
+        115 扫码终端
         <select value={app} onChange={(e) => setApp(e.target.value)}>
-          {['tv', 'wechatmini', 'alipaymini', 'harmony', 'web'].map((a) => (
-            <option key={a}>{a}</option>
-          ))}
+          <option value="tv">tv（独立端 · 推荐）</option>
+          <option value="wechatmini">wechatmini</option>
+          <option value="alipaymini">alipaymini</option>
+          <option value="harmony">harmony</option>
+          <option value="web">web</option>
         </select>
       </label>
       {ended ? (
@@ -93,7 +95,10 @@ function QRPanel({ job, done }: { job: Job; done: () => void }) {
   )
 }
 export default function Rescue({ job, close }: { job: Job; close: () => void }) {
-  const [method, setMethod] = useState<Method>(job.interactive_auth[0] || 'cookie')
+  const available = methods.filter((m) => job.interactive_auth.includes(m.id))
+  const fallback: Method = available[0]?.id || 'cookie'
+  const [selected, setMethod] = useState<Method>(fallback)
+  const method: Method = available.some((m) => m.id === selected) ? selected : fallback
   const [success, setSuccess] = useState(false)
   const [code, setCode] = useState(''),
     [cookie, setCookie] = useState('')
@@ -131,18 +136,27 @@ export default function Rescue({ job, close }: { job: Job; close: () => void }) 
         </div>
       ) : (
         <>
-          <div className="segments">
-            {methods.map(({ id, label, Icon }) => (
-              <button key={id} disabled={busy} aria-pressed={method === id} onClick={() => setMethod(id)}>
-                <Icon />
-                {label}
-              </button>
-            ))}
-          </div>
+          {available.length > 1 && (
+            <div className="segments" style={{ gridTemplateColumns: `repeat(${available.length}, 1fr)` }}>
+              {available.map(({ id, label, Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  disabled={busy}
+                  aria-pressed={method === id}
+                  onClick={() => setMethod(id)}
+                >
+                  <Icon />
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
           {method === 'qr' ? (
             <QRPanel job={job} done={done} />
           ) : (
             <form
+              className={available.length <= 1 ? 'rescue-single' : ''}
               onSubmit={(e) => {
                 e.preventDefault()
                 act(async () => {
@@ -154,7 +168,7 @@ export default function Rescue({ job, close }: { job: Job; close: () => void }) 
             >
               {method === '2fa' ? (
                 <label>
-                  6 位短信或动态验证码
+                  6 位动态验证码
                   <input
                     required
                     type="text"
@@ -175,7 +189,7 @@ export default function Rescue({ job, close }: { job: Job; close: () => void }) 
                     rows={5}
                     autoComplete="off"
                     spellCheck={false}
-                    placeholder="UID=…; CID=…"
+                    placeholder={job.plugin_id === '115_anniversary' ? 'UID=…; CID=…; SEID=…' : '粘贴浏览器请求头中的 Cookie 字符串'}
                     value={cookie}
                     onChange={(e) => setCookie(e.target.value)}
                   />

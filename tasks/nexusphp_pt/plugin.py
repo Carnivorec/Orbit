@@ -17,7 +17,7 @@ META = {
     "needs_browser": True,
     "default_engine": "camoufox",
     "default_cron": "25 6 * * *",
-    "interactive_auth": ["cookie", "2fa"],
+    "interactive_auth": ["cookie"],
     "extra_deps": [],
 }
 

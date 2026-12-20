@@ -399,6 +399,9 @@ class OrbitEngine:
         job = self.db.get_job(job_id)
         if not job:
             raise KeyError("未找到任务实例")
+        plugin = self.plugins.get(job["plugin_id"])
+        if not plugin or "qr" not in plugin.interactive_auth:
+            raise ValueError("该任务插件不支持扫码登录")
         px = self.db.get_proxy(job["proxy_id"]) or self.db.get_default_proxy()
         res = await asyncio.to_thread(qr_login_115_start, app=app, proxy_url=px["url"] or None)
         sid = secrets.token_urlsafe(12)
@@ -515,6 +518,9 @@ class OrbitEngine:
         job = self.db.get_job(job_id)
         if not job:
             raise KeyError("未找到任务实例")
+        plugin = self.plugins.get(job["plugin_id"])
+        if not plugin or "2fa" not in plugin.interactive_auth:
+            raise ValueError("该任务插件不支持一次性验证码急救")
         clean = code.strip()
         if len(clean) < 4:
             raise ValueError("请输入有效验证码")

@@ -190,7 +190,7 @@ export default function Dashboard() {
         overview={overview.data}
         issues={issues}
         open={(j) => {
-          if (j.status === 'need_action' && j.interactive_auth.length) rescue(j)
+          if (j.status === 'need_action' && j.interactive_auth.includes('qr')) rescue(j)
           else if (j.status === 'failed' && j.latest_screenshot_url)
             setPopup({ type: 'shot', url: j.latest_screenshot_url, name: j.name })
           else detail(j)

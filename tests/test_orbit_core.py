@@ -147,3 +147,5 @@ def test_api_auth_isolation_and_full_lifecycle(tmp_path: Path) -> None:
         rescued = client.post(f"/api/jobs/{job['id']}/rescue/cookie", json={"cookie": "SID=abc123; UID=999"}).json()
         assert rescued["status"] == "ok"
         assert "Cookie" in rescued["slot_tag"]
+        assert client.post(f"/api/jobs/{job['id']}/rescue/qr/start", json={"app": "tv"}).status_code == 400
+        assert client.post(f"/api/jobs/{job['id']}/rescue/2fa", json={"code": "123456"}).status_code == 400
