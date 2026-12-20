@@ -3,17 +3,19 @@
     { "key": "site_url", "label": "站点地址", "type": "url", "required": true, "placeholder": "https://pt.agsvpt.cn" },
     {
       "key": "mode",
-      "label": "登录方式",
+      "label": "签到与登录方式",
       "type": "select",
       "options": [
-        { "value": "login_and_attend", "label": "账号密码自动登录（推荐）" },
-        { "value": "attend_http", "label": "仅会话 Cookie" }
+        { "value": "login_and_attend", "label": "账号密码自动登录 + 签到" },
+        { "value": "attend_http", "label": "会话自动签到（遇盾切浏览器）" },
+        { "value": "u2_showup", "label": "U2 动漫花园问答签到 + 保号" },
+        { "value": "keepalive", "label": "纯保号活跃（Gazelle / 无签到站）" }
       ],
       "default": "login_and_attend"
     },
     { "key": "username", "label": "用户名", "type": "secret", "required": false },
     { "key": "password", "label": "密码", "type": "secret", "required": false },
     { "key": "totp_secret", "label": "二步验证密钥（可选）", "type": "secret", "required": false },
-    { "key": "cookie", "label": "会话 Cookie（仅 Cookie 模式需要）", "type": "secret", "required": false }
+    { "key": "cookie", "label": "会话 Cookie（会话/U2/保号模式用）", "type": "secret", "required": false }
   ]
 }

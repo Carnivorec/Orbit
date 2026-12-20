@@ -1,19 +1,27 @@
-"""NexusPHP / M-Team 通用 PT 保号与签到插件（支持账密自动登录+会话复用、M-Team SPA + TOTP 与纯 Cookie）。"""
+"""通用 PT 保号与签到插件（支持 NexusPHP、AGSV、M-Team、PTTime、KamePT、U2 动漫花园与 Gazelle/JPopsuki）。"""
 
 from __future__ import annotations
 
+import random
 import time
 from typing import Any
+from urllib.parse import urljoin, urlsplit
 
-from parsers import parse_magic_and_streak
+from parsers import (
+    discover_attendance_url,
+    parse_gazelle_stats,
+    parse_magic_and_streak,
+    parse_u2_showup_form,
+    parse_u2_showup_result,
+)
 
 from orbit_sdk import TaskContext, TaskResult
 
 META = {
     "id": "nexusphp_pt",
     "name": "NexusPHP 通用 PT 保号签到",
-    "version": "2.0.0",
-    "description": "支持账号密码自动登录（优先复用加密会话，过期自动重登，兼容 AGSV 单页 2FA、M-Team SPA+TOTP 及常规 NexusPHP 签到）。",
+    "version": "2.1.0",
+    "description": "统一支持账密自动登录（AGSV / M-Team）、会话签到遇盾自动切 Camoufox（不可躺 / PTTime / KamePT）、U2 问答签到与 Gazelle 保号（JPopsuki）。",
     "needs_browser": True,
     "default_engine": "camoufox",
     "default_cron": "25 6 * * *",
@@ -36,6 +44,22 @@ _LOGIN_ERROR_HINTS = (
     "尝试机会",
 )
 
+_CF_HINTS = (
+    "just a moment",
+    "challenge-platform",
+    "cf-turnstile",
+    "attention required",
+    "请验证您是真人",
+    "正在进行安全验证",
+)
+
+
+def _is_cf_challenge(status_code: int, html: str) -> bool:
+    if status_code in (403, 503):
+        return True
+    low = html[:6000].lower()
+    return any(h in low for h in _CF_HINTS)
+
 
 def _is_mteam_logged_in(page) -> bool:
     try:
@@ -47,11 +71,48 @@ def _is_mteam_logged_in(page) -> bool:
     return False
 
 
-def _is_nexusphp_logged_in(url: str, html: str) -> bool:
+def _is_logged_in(url: str, html: str) -> bool:
     low_url = url.lower()
-    if "login" in low_url:
+    if any(k in low_url for k in ("login.php", "/login", "portal.php", "takelogin.php")):
         return False
-    return any(k in html for k in ("签到", "簽到", "魔力", "logout.php", "attendance"))
+    return any(
+        k in html
+        for k in ("logout.php", "退出", "Logout", "签到", "簽到", "魔力", "UCoin", "Bonus:", "Ratio:", "attendance")
+    )
+
+
+def _load_merged_cookies(ctx: TaskContext, *, include_secret_cookie: bool = True) -> dict[str, str]:
+    cookies = ctx.session.load_cookies_dict()
+    if include_secret_cookie:
+        cookie_raw = ctx.secrets.get("cookie", "").strip()
+        if cookie_raw:
+            for part in cookie_raw.split(";"):
+                if "=" in part:
+                    k, v = part.split("=", 1)
+                    if k.strip():
+                        cookies[k.strip()] = v.strip()
+    return cookies
+
+
+def _inject_cookies_if_needed(br: Any, site_url: str, cookies: dict[str, str]) -> None:
+    if not cookies:
+        return
+    try:
+        existing = {c.get("name") for c in br.context.cookies([site_url])}
+    except Exception:
+        existing = set()
+    host = urlsplit(site_url).hostname or ""
+    domain = "." + host.lstrip(".") if host else ""
+    missing = [
+        {"name": k, "value": v, "domain": domain, "path": "/", "secure": site_url.startswith("https")}
+        for k, v in cookies.items()
+        if k and k not in existing
+    ]
+    if missing and domain:
+        try:
+            br.context.add_cookies(missing)
+        except Exception:
+            pass
 
 
 def _extract_login_error(page, dialog_msgs: list[str], validate_json: dict[str, Any] | None) -> str:
@@ -70,23 +131,149 @@ def _extract_login_error(page, dialog_msgs: list[str], validate_json: dict[str, 
     return ""
 
 
-def _try_http_attendance(ctx: TaskContext, site_url: str, cookies: dict[str, str], *, slot_tag: str) -> TaskResult | None:
+def _try_http_attendance(ctx: TaskContext, site_url: str, cookies: dict[str, str], *, slot_tag: str) -> tuple[TaskResult | None, bool]:
+    """返回 (结果或 None, 是否遇到 CF 盾)。"""
     if not cookies:
-        return None
+        return None, False
     try:
-        resp = ctx.http.get(
-            f"{site_url}/attendance.php",
-            cookies=cookies,
-            headers={"Referer": f"{site_url}/"},
-        )
-        html = resp.text
-        if resp.status_code == 200 and _is_nexusphp_logged_in(str(resp.url), html):
-            summary = parse_magic_and_streak(html)
-            ctx.log.info(f"HTTP PT 打卡成功: {summary}")
-            return TaskResult.ok(summary, slot_tag=slot_tag)
+        r_idx = ctx.http.get(f"{site_url}/index.php", cookies=cookies, headers={"Referer": f"{site_url}/"})
+        if _is_cf_challenge(r_idx.status_code, r_idx.text):
+            ctx.log.info(f"HTTP 访问 {site_url} 触发 Cloudflare 防护 (HTTP {r_idx.status_code})，准备切 Camoufox")
+            return None, True
+        if r_idx.status_code == 200 and _is_logged_in(str(r_idx.url), r_idx.text):
+            attend_url = discover_attendance_url(site_url, r_idx.text)
+            ctx.log.info(f"已验证登录态，正在访问签到入口: {attend_url}")
+            r_att = ctx.http.get(attend_url, cookies=cookies, headers={"Referer": f"{site_url}/index.php"})
+            if _is_cf_challenge(r_att.status_code, r_att.text):
+                return None, True
+            if r_att.status_code == 200 and _is_logged_in(str(r_att.url), r_att.text):
+                summary = parse_magic_and_streak(r_att.text)
+                ctx.log.info(f"HTTP PT 打卡成功: {summary}")
+                return TaskResult.ok(summary, slot_tag=slot_tag), False
     except Exception as exc:
-        ctx.log.warning(f"HTTP 会话尝试失败，将改走浏览器流程: {exc}")
-    return None
+        ctx.log.warning(f"HTTP 访问异常，将尝试浏览器流程: {exc}")
+    return None, False
+
+
+def _run_keepalive(ctx: TaskContext, site_url: str) -> TaskResult:
+    cookies = _load_merged_cookies(ctx, include_secret_cookie=True)
+    need_browser = False
+    if cookies:
+        try:
+            r = ctx.http.get(f"{site_url}/index.php", cookies=cookies, headers={"Referer": f"{site_url}/"})
+            if _is_cf_challenge(r.status_code, r.text):
+                need_browser = True
+            elif r.status_code == 200 and _is_logged_in(str(r.url), r.text):
+                summary = parse_gazelle_stats(r.text)
+                ctx.log.info(f"{site_url} 保号活跃成功: {summary}")
+                return TaskResult.ok(summary, slot_tag="纯 HTTP · 保号")
+        except Exception as exc:
+            ctx.log.warning(f"HTTP 保号访问失败: {exc}")
+            need_browser = True
+
+    username = ctx.secrets.get("username", "").strip()
+    password = ctx.secrets.get("password", "").strip()
+    if not need_browser and not (username and password):
+        return TaskResult.need_action(
+            f"{site_url} 会话已失效，请在急救面板导入最新 Cookie 或填写账号密码",
+            action="cookie",
+            cooldown=True,
+        )
+
+    with ctx.browser(engine="camoufox") as br:
+        _inject_cookies_if_needed(br, site_url, cookies)
+        page = br.open(f"{site_url}/index.php")
+        ctx.solvers.turnstile(page, timeout=35.0)
+        time.sleep(1.5)
+        html_now = page.content()
+        if _is_logged_in(page.url, html_now):
+            ctx.session.save_from_browser(br)
+            return TaskResult.ok(parse_gazelle_stats(html_now), slot_tag="Camoufox · 保号")
+
+        if not (username and password):
+            shot = ctx.save_screenshot(page, "pt_keepalive_expired")
+            return TaskResult.need_action(
+                f"{site_url} 会话已失效，请在急救面板导入最新 Cookie 或填写账号密码",
+                action="cookie",
+                screenshot=shot,
+                cooldown=True,
+            )
+
+        user_el = page.locator("#username, input[name='username']").first
+        pass_el = page.locator("#password, input[name='password'], input[type='password']").first
+        if user_el.count() > 0 and pass_el.count() > 0:
+            user_el.fill(username)
+            pass_el.fill(password)
+            keep = page.locator("#keeplogged, input[name='keeplogged']").first
+            if keep.count() > 0 and not keep.is_checked():
+                try:
+                    keep.check()
+                except Exception:
+                    pass
+            page.locator("input[name='login'], input[type='submit'], button[type='submit']").first.click()
+            time.sleep(4.0)
+
+        html_after = page.content()
+        if _is_logged_in(page.url, html_after):
+            ctx.session.save_from_browser(br)
+            return TaskResult.ok(parse_gazelle_stats(html_after), slot_tag="Camoufox · 账密保号")
+        shot = ctx.save_screenshot(page, "pt_keepalive_login_failed")
+        return TaskResult.need_action(
+            f"{site_url} 自动登录失败，请查看现场截图或核对凭据",
+            action="cookie",
+            screenshot=shot,
+            cooldown=True,
+        )
+
+
+def _run_u2_showup(ctx: TaskContext, site_url: str) -> TaskResult:
+    cookies = _load_merged_cookies(ctx, include_secret_cookie=True)
+    if not cookies:
+        return TaskResult.need_action("U2 尚未导入会话 Cookie，请在急救面板粘贴最新 Cookie", action="cookie", cooldown=True)
+
+    showup_url = f"{site_url}/showup.php"
+    r = ctx.http.get(showup_url, cookies=cookies, headers={"Referer": f"{site_url}/index.php"})
+    if _is_cf_challenge(r.status_code, r.text):
+        return TaskResult.failed(f"U2 触发 Cloudflare 防护 (HTTP {r.status_code})，请稍后重试或检查出口代理")
+
+    if not _is_logged_in(str(r.url), r.text):
+        return TaskResult.need_action("U2 会话已失效，请在急救面板粘贴最新 Cookie", action="cookie", cooldown=True)
+
+    action, hidden, captchas = parse_u2_showup_form(r.text)
+    if not action or not captchas:
+        summary = parse_u2_showup_result(r.text, already=True)
+        ctx.log.info(f"U2 无需重复签到: {summary}")
+        return TaskResult.ok(summary, slot_tag="U2 · 已签")
+
+    chosen_name, chosen_val = random.choice(captchas)
+    message = str(ctx.config.get("showup_message") or "日常冒泡签到打卡~").strip()
+    if len(message) < 5:
+        message = "日常冒泡签到打卡~"
+
+    form_data = dict(hidden)
+    form_data["message"] = message
+    form_data[chosen_name] = chosen_val
+    post_url = urljoin(site_url + "/", action)
+    ctx.log.info(f"U2 已解析问答表单（{len(captchas)} 选项），提交留言并完成签到")
+    r_post = ctx.http.post(
+        post_url,
+        data=form_data,
+        cookies=cookies,
+        headers={"Referer": showup_url},
+    )
+    if r_post.status_code >= 400:
+        return TaskResult.failed(f"U2 签到提交失败 (HTTP {r_post.status_code})")
+
+    # 提交后拉取 showup.php 校验最终签到状态与最新 UCoin
+    r_check = ctx.http.get(showup_url, cookies=cookies, headers={"Referer": post_url})
+    check_html = r_check.text if r_check.status_code == 200 else r_post.text
+    _, _, remaining = parse_u2_showup_form(check_html)
+    if remaining and "已签到" not in check_html and "已经签到" not in check_html and "回答" not in r_post.text:
+        return TaskResult.failed("U2 签到提交后仍显示待签到状态，可能题目已过期，请重跑一次")
+
+    summary = parse_u2_showup_result(r_post.text + "\n" + check_html, already=False)
+    ctx.log.info(f"U2 签到完成: {summary}")
+    return TaskResult.ok(summary, slot_tag="U2 · 问答签到")
 
 
 def _run_mteam(ctx: TaskContext, site_url: str, username: str, password: str, totp_secret: str) -> TaskResult:
@@ -133,49 +320,55 @@ def run(ctx: TaskContext) -> TaskResult:
 
     mode = str(ctx.config.get("mode") or "login_and_attend")
     is_mteam = "m-team" in site_url.lower()
-    saved_cookies = ctx.session.load_cookies_dict()
 
-    # 1. 纯 Cookie 模式：合并手动 Cookie + 历史会话
-    if mode == "attend_http":
-        cookies = dict(saved_cookies)
-        cookie_raw = ctx.secrets.get("cookie", "").strip()
-        if cookie_raw:
-            for part in cookie_raw.split(";"):
-                if "=" in part:
-                    k, v = part.split("=", 1)
-                    cookies[k.strip()] = v.strip()
-        hit = _try_http_attendance(ctx, site_url, cookies, slot_tag="纯 HTTP")
+    if mode == "keepalive":
+        return _run_keepalive(ctx, site_url)
+    if mode == "u2_showup":
+        return _run_u2_showup(ctx, site_url)
+
+    merged_cookies = _load_merged_cookies(ctx, include_secret_cookie=(mode == "attend_http"))
+
+    # 1. 优先尝试纯 HTTP 签到（会话模式合并手动 Cookie；账密模式只复用历史浏览器会话）
+    if not is_mteam and merged_cookies:
+        hit, hit_cf = _try_http_attendance(
+            ctx,
+            site_url,
+            merged_cookies,
+            slot_tag="纯 HTTP" if mode == "attend_http" else "会话复用",
+        )
         if hit:
             return hit
-        if not (ctx.secrets.get("username", "").strip() and ctx.secrets.get("password", "").strip()):
+        if mode == "attend_http" and not hit_cf and not (
+            ctx.secrets.get("username", "").strip() and ctx.secrets.get("password", "").strip()
+        ):
             return TaskResult.need_action(
-                f"{site_url} Cookie 已失效，请在面板导入新 Cookie 或切换为账密模式",
+                f"{site_url} 会话已失效，请在急救面板导入新 Cookie 或切换为账密模式",
                 action="cookie",
                 cooldown=True,
             )
-
-    # 2. 账密模式（非 M-Team）：优先复用上次浏览器登录沉淀的加密会话，失效再自动用账密重登
-    if not is_mteam and saved_cookies:
-        hit = _try_http_attendance(ctx, site_url, saved_cookies, slot_tag="会话复用")
-        if hit:
-            return hit
-
-    username = ctx.secrets.get("username", "").strip()
-    password = ctx.secrets.get("password", "").strip()
-    totp_secret = ctx.secrets.get("totp_secret", "").strip()
-    if not username or not password:
+    elif mode == "attend_http" and not merged_cookies and not (
+        ctx.secrets.get("username", "").strip() and ctx.secrets.get("password", "").strip()
+    ):
         return TaskResult.need_action(
-            f"{site_url} 未配置用户名或密码，请在实例设置填写账号密码后保存",
+            f"{site_url} 尚未配置会话 Cookie 或账号密码",
             action="cookie",
             cooldown=True,
         )
 
+    username = ctx.secrets.get("username", "").strip()
+    password = ctx.secrets.get("password", "").strip()
+    totp_secret = ctx.secrets.get("totp_secret", "").strip()
+
     if is_mteam:
+        if not username or not password:
+            return TaskResult.need_action("M-Team 未配置用户名或密码", action="cookie", cooldown=True)
         return _run_mteam(ctx, site_url, username, password, totp_secret)
 
-    # 3. 标准 NexusPHP / AGSV 浏览器自动账密登录 + 打卡（保存会话供后续快速复用）
+    # 2. 浏览器流程：遇 CF 盾的会话签到（如 KamePT）或账密自动登录（如 AGSV / 常规 NexusPHP）
     with ctx.browser(engine="camoufox") as br:
-        page = br.open(f"{site_url}/attendance.php")
+        if mode == "attend_http" and merged_cookies:
+            _inject_cookies_if_needed(br, site_url, merged_cookies)
+        page = br.open(f"{site_url}/index.php")
 
         dialog_msgs: list[str] = []
         validate_json: dict[str, Any] | None = None
@@ -200,15 +393,31 @@ def run(ctx: TaskContext) -> TaskResult:
         page.on("dialog", _on_dialog)
         page.on("response", _on_response)
 
-        ctx.solvers.turnstile(page, timeout=35.0)
-        time.sleep(1.5)
+        ctx.solvers.turnstile(page, timeout=40.0)
+        time.sleep(1.8)
 
         html_now = page.content()
-        if _is_nexusphp_logged_in(page.url, html_now) and page.locator("input[type='password']").count() == 0:
-            ctx.session.save_from_browser(br)
-            summary = parse_magic_and_streak(html_now)
-            ctx.log.info(f"浏览器会话仍有效，已完成打卡: {summary}")
-            return TaskResult.ok(summary, slot_tag="Camoufox · 会话")
+        if _is_logged_in(page.url, html_now) and page.locator("input[type='password']").count() == 0:
+            attend_url = discover_attendance_url(site_url, html_now)
+            ctx.log.info(f"浏览器会话有效（已过盾），正在访问签到页: {attend_url}")
+            page.goto(attend_url, wait_until="domcontentloaded", timeout=25000)
+            ctx.solvers.turnstile(page, timeout=25.0)
+            time.sleep(1.5)
+            att_html = page.content()
+            if _is_logged_in(page.url, att_html):
+                ctx.session.save_from_browser(br)
+                summary = parse_magic_and_streak(att_html)
+                ctx.log.info(f"浏览器会话打卡成功: {summary}")
+                return TaskResult.ok(summary, slot_tag="Camoufox · 过盾")
+
+        if not username or not password:
+            shot = ctx.save_screenshot(page, "pt_session_expired")
+            return TaskResult.need_action(
+                f"{site_url} 会话已失效且未配置账号密码，请在面板导入新 Cookie 或补充账密",
+                action="cookie",
+                screenshot=shot,
+                cooldown=True,
+            )
 
         if "login" not in page.url.lower() and page.locator("input[type='password']").count() == 0:
             page.goto(f"{site_url}/login.php", wait_until="domcontentloaded", timeout=25000)
@@ -224,13 +433,11 @@ def run(ctx: TaskContext) -> TaskResult:
         user_el.fill(username)
         pass_el.fill(password)
 
-        # 单页二步验证（如 AGSV 登录页同屏提供 #two_step_code）
         inline_otp = page.locator("#two_step_code, input[name='two_step_code']").first
         if totp_secret and inline_otp.count() > 0 and inline_otp.is_visible():
             inline_otp.fill(ctx.solvers.totp(totp_secret))
             ctx.log.info("已填入登录表单内置二步验证码")
 
-        # 常规 NexusPHP 登录图形验证码（如存在）
         captcha_input = page.locator("input[name='imagestring']").first
         captcha_img = page.locator("img[src*='image.php']").first
         if captcha_input.count() > 0 and captcha_input.is_visible() and captcha_img.count() > 0:
@@ -244,7 +451,6 @@ def run(ctx: TaskContext) -> TaskResult:
         ).first
         submit.click()
 
-        # 等待跳转或 AJAX 响应（AGSV 使用 fetch('./loginvalidate.php') + window.location.href）
         deadline = time.monotonic() + 10.0
         while time.monotonic() < deadline:
             if "login" not in page.url.lower():
@@ -254,7 +460,6 @@ def run(ctx: TaskContext) -> TaskResult:
                 break
             time.sleep(0.35)
 
-        # 检查是否明确返回登录失败（立即冷却，防止触发 AGSV 10 次失败封 IP）
         err_msg = _extract_login_error(page, dialog_msgs, validate_json)
         if err_msg and "login" in page.url.lower():
             shot = ctx.save_screenshot(page, "pt_login_rejected")
@@ -265,7 +470,6 @@ def run(ctx: TaskContext) -> TaskResult:
                 cooldown=True,
             )
 
-        # 兼容两步式 TOTP（提交账密后才出现验证页）
         otp_step2 = page.locator("#otp-code, input[name='two_step_code'], input[name='otp']").first
         if "login" in page.url.lower() and totp_secret and otp_step2.count() > 0 and otp_step2.is_visible():
             otp_step2.fill(ctx.solvers.totp(totp_secret))
@@ -279,7 +483,8 @@ def run(ctx: TaskContext) -> TaskResult:
 
         ctx.session.save_from_browser(br)
         ctx.log.info("账密登录成功，已保存加密会话，正在访问签到页")
-        page.goto(f"{site_url}/attendance.php", wait_until="domcontentloaded", timeout=25000)
+        attend_url = discover_attendance_url(site_url, page.content())
+        page.goto(attend_url, wait_until="domcontentloaded", timeout=25000)
         ctx.solvers.turnstile(page, timeout=25.0)
         time.sleep(1.5)
 
