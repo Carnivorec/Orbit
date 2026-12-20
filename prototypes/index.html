@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <title>Orbit — 前端 9 套方案盲选评审台</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080a0f;
+      --surface: #111520;
+      --surface-2: #171d2b;
+      --border: rgba(164, 184, 212, 0.14);
+      --border-strong: rgba(164, 184, 212, 0.28);
+      --text: #f0f4fa;
+      --muted: #8f9fb5;
+      --dim: #5d6c82;
+      --accent: #38d6f5;
+      --star: #f7b731;
+      --ok: #2ee59d;
+      --font-sans: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+      --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
+      overflow-x: hidden;
+    }
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background:
+        radial-gradient(circle at 15% 10%, rgba(56, 214, 245, 0.08), transparent 40%),
+        radial-gradient(circle at 85% 90%, rgba(247, 183, 49, 0.06), transparent 42%);
+    }
+    .wrap {
+      position: relative;
+      z-index: 1;
+      max-width: 1580px;
+      margin: 0 auto;
+      padding: 26px 24px 60px;
+    }
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 24px;
+    }
+    .kicker {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.14em;
+      color: var(--accent);
+      text-transform: uppercase;
+      margin-bottom: 6px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+    }
+    .sub {
+      margin: 6px 0 0;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 14px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      text-decoration: none;
+      white-space: nowrap;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+    .btn:hover { background: var(--surface-2); border-color: var(--border-strong); }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: #04121b; font-weight: 600; }
+    .btn-primary:hover { background: #6ee2f8; }
+    .btn-reveal[aria-pressed="true"] {
+      background: rgba(247, 183, 49, 0.16);
+      border-color: rgba(247, 183, 49, 0.5);
+      color: var(--star);
+    }
+    .filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .pill {
+      padding: 5px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .pill[aria-pressed="true"] {
+      background: rgba(56, 214, 245, 0.14);
+      border-color: rgba(56, 214, 245, 0.45);
+      color: var(--accent);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 20px;
+    }
+    .card {
+      border-radius: 16px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      transition: border-color 0.18s ease, transform 0.18s ease;
+    }
+    .card:hover { border-color: var(--border-strong); transform: translateY(-2px); }
+    .card.is-starred { border-color: rgba(247, 183, 49, 0.55); }
+    .preview-box {
+      position: relative;
+      height: 230px;
+      background: #05070c;
+      border-bottom: 1px solid var(--border);
+      overflow: hidden;
+      cursor: pointer;
+    }
+    .preview-box iframe {
+      width: 1440px;
+      height: 900px;
+      border: none;
+      transform: scale(0.32);
+      transform-origin: 0 0;
+      pointer-events: none;
+      display: block;
+    }
+    .preview-overlay {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(180deg, transparent 58%, rgba(8, 10, 15, 0.78) 100%);
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      padding: 12px 14px;
+    }
+    .scheme-num {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(8, 10, 15, 0.85);
+      border: 1px solid var(--border-strong);
+      color: var(--text);
+    }
+    .author-badge {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(247, 183, 49, 0.2);
+      border: 1px solid rgba(247, 183, 49, 0.5);
+      color: var(--star);
+    }
+    .card-body {
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      flex: 1;
+    }
+    .card-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .card-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+    }
+    .card-tag {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 3px;
+    }
+    .meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 11px;
+    }
+    .chip {
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: rgba(164, 184, 212, 0.08);
+      color: var(--muted);
+    }
+    .note-input {
+      width: 100%;
+      padding: 7px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #0a0d14;
+      color: var(--text);
+      font: inherit;
+      font-size: 12px;
+      outline: none;
+    }
+    .note-input:focus { border-color: var(--accent); }
+    .card-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: auto;
+      padding-top: 6px;
+    }
+    .star-btn {
+      padding: 6px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .star-btn[aria-pressed="true"] {
+      background: rgba(247, 183, 49, 0.16);
+      border-color: rgba(247, 183, 49, 0.5);
+      color: var(--star);
+    }
+    /* 全屏内置体验模态框 */
+    dialog {
+      margin: auto;
+      padding: 0;
+      width: calc(100vw - 32px);
+      height: calc(100vh - 32px);
+      max-width: none;
+      max-height: none;
+      border: 1px solid var(--border-strong);
+      border-radius: 14px;
+      background: var(--bg);
+      color: var(--text);
+      overflow: hidden;
+      opacity: 0;
+      transition-property: opacity, transform, display, overlay;
+      transition-duration: 0.22s;
+      transition-timing-function: ease-out;
+      transition-behavior: allow-discrete;
+    }
+    dialog[open] {
+      display: flex;
+      flex-direction: column;
+      opacity: 1;
+    }
+    @starting-style { dialog[open] { opacity: 0; } }
+    dialog:modal { overscroll-behavior: contain; }
+    dialog::backdrop {
+      background: rgba(2, 4, 8, 0.8);
+      backdrop-filter: blur(6px);
+      overflow: hidden;
+      overscroll-behavior: contain;
+    }
+    .stage-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 16px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .stage-frame-wrap {
+      flex: 1;
+      display: flex;
+      justify-content: center;
+      align-items: stretch;
+      background: #05070b;
+      overflow: auto;
+      padding: 0;
+    }
+    .stage-frame {
+      width: 100%;
+      height: 100%;
+      border: none;
+      background: #080a0f;
+      transition: width 0.2s ease;
+    }
+    .stage-frame.is-mobile {
+      width: 400px;
+      border-left: 1px solid var(--border-strong);
+      border-right: 1px solid var(--border-strong);
+    }
+    @media (max-width: 1180px) {
+      .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 720px) {
+      .wrap { padding: 16px 14px 40px; }
+      .grid { grid-template-columns: 1fr; }
+      .preview-box { height: 200px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="header">
+      <div>
+        <div class="kicker">ORBIT · BLIND DESIGN REVIEW · 01–09</div>
+        <h1>Orbit 前端 9 套方案盲选评审台</h1>
+        <p class="sub">所有方案共用同一份真实数据（9 个任务实例、7 个插件、代理池、扫码急救与 Passkey 登录页），默认隐藏作者，支持桌面/手机切换试玩与收藏对比。</p>
+      </div>
+      <div class="controls">
+        <button type="button" id="btn-reveal" class="btn btn-reveal" aria-pressed="false">揭晓三方作者</button>
+      </div>
+    </header>
+
+    <div class="filter-bar">
+      <div class="pills" id="filter-pills">
+        <button type="button" class="pill" data-f="all" aria-pressed="true">全部 9 套</button>
+        <button type="button" class="pill" data-f="starred" aria-pressed="false">已标星 (<span id="star-count">0</span>)</button>
+      </div>
+      <div id="author-summary" style="font-size:12px;color:var(--muted)">盲选模式：作者已隐藏（共 3 位创作者各出 3 套，编号已打乱）</div>
+    </div>
+
+    <div id="grid" class="grid"></div>
+  </div>
+
+  <dialog id="stage-dialog" closedby="any" aria-labelledby="stage-title">
+    <div class="stage-bar">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <h1 id="stage-title" style="margin:0;font-size:15px;font-weight:600">方案预览</h1>
+        <span id="stage-author" class="author-badge" style="display:none"></span>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn" id="btn-prev-scheme">上一套</button>
+        <button type="button" class="btn" id="btn-next-scheme">下一套</button>
+        <button type="button" class="btn" id="btn-vp-desktop">桌面宽度</button>
+        <button type="button" class="btn" id="btn-vp-mobile">手机 400px</button>
+        <a id="btn-open-new" class="btn btn-primary" href="#" target="_blank" rel="noopener">新标签全屏打开</a>
+        <button type="button" class="btn" id="btn-close-stage">关闭</button>
+      </div>
+    </div>
+    <div class="stage-frame-wrap">
+      <iframe id="stage-frame" class="stage-frame" title="Orbit 方案交互预览"></iframe>
+    </div>
+  </dialog>
+
+  <script src="./shared/icons.js"></script>
+  <script>
+    const ENTRIES = [
+      { id: "01", dir: "scheme-01", codename: "轨道遥测仪", tagline: "24 小时径向发射轨道环 · 深空遥测主控台", author: "Antigravity (Gemini)", paradigm: "径向轨道时间轴 + 遥测检查器", tone: "深空曜石暗黑" },
+      { id: "02", dir: "scheme-02", codename: "精密指令流", tagline: "Cmd+K 命令中枢 · 低噪点精密分屏工作台", author: "Claude (Opus)", paradigm: "键盘命令流 + 双栏实时细节面板", tone: "石墨微光暗黑" },
+      { id: "03", dir: "scheme-03", codename: "单色热力矩阵", tagline: "7 日连续打卡热力方阵 · 极客单色高对比", author: "Codex (GPT-6.3-Astra)", paradigm: "多日热力矩阵 + 分栏代码/日志", tone: "纯黑白可切换" },
+      { id: "04", dir: "scheme-04", codename: "流体光学玻璃", tagline: "折射毛玻璃层叠 · 灵动岛浏览器槽与悬浮 Dock", author: "Antigravity (Gemini)", paradigm: "空间玻璃层级 + 灵动岛 + 悬浮 Dock", tone: "极光深浅可切玻璃" },
+      { id: "05", dir: "scheme-05", codename: "实体硬件合成器", tagline: "机械拨动开关与 LED 点阵 · 精密桌面工业控制台", author: "Claude (Opus)", paradigm: "拟物机架通道 + 实体开关反馈", tone: "暖工业铝灰 + 信号橙" },
+      { id: "06", dir: "scheme-06", codename: "现代指挥舱终端", tagline: "块状高清流式终端 · 琥珀金与信号青双色工作区", author: "Codex (GPT-6.3-Astra)", paradigm: "块状交互终端 + 指令栏驱动", tone: "现代高端暗黑终端" },
+      { id: "07", dir: "scheme-07", codename: "瑞士国际主义海报", tagline: "粗黑网格骨架 · 超大数字指标与高对比朱红强调", author: "Antigravity (Gemini)", paradigm: "不对称编辑网格 + 强排版层级", tone: "暖纸白 / 墨黑高对比" },
+      { id: "08", dir: "scheme-08", codename: "工程蓝图拓扑流", tagline: "可交互架构拓扑连线画布 · 点击节点直接管控", author: "Claude (Opus)", paradigm: "实时数据流拓扑图 + 节点浮层", tone: "深海工程蓝图网格" },
+      { id: "09", dir: "scheme-09", codename: "北欧陶瓷 Bento", tagline: "柔和奶油雾白大圆角拼图 · 舒缓晨报级呼吸感", author: "Codex (GPT-6.3-Astra)", paradigm: "模块化 Bento 拼图 + 轻量抽屉", tone: "温暖北欧浅色系" }
+    ];
+
+    let revealed = false;
+    let filterMode = "all";
+    let currentIdx = 0;
+    const saved = JSON.parse(localStorage.getItem("orbit_blind_review_v1") || '{"stars":{},"notes":{}}');
+
+    function persist() {
+      localStorage.setItem("orbit_blind_review_v1", JSON.stringify(saved));
+    }
+
+    function render() {
+      const starIds = Object.keys(saved.stars).filter((k) => saved.stars[k]);
+      document.getElementById("star-count").textContent = starIds.length;
+      const summary = document.getElementById("author-summary");
+      if (revealed) {
+        const counts = {};
+        for (const e of ENTRIES) {
+          counts[e.author] = counts[e.author] || 0;
+          if (saved.stars[e.id]) counts[e.author]++;
+        }
+        summary.textContent = "已揭晓作者 · 标星分布：" + Object.entries(counts).map(([a, c]) => `${a} (${c}★)`).join(" · ");
+      } else {
+        summary.textContent = "盲选模式：作者已隐藏（共 3 位创作者各出 3 套，编号已打乱）";
+      }
+
+      const list = filterMode === "starred" ? ENTRIES.filter((e) => saved.stars[e.id]) : ENTRIES;
+      const grid = document.getElementById("grid");
+      if (!list.length) {
+        grid.innerHTML = `<div style="grid-column:1/-1;padding:60px;text-align:center;color:var(--muted)">暂无已标星方案，先点击卡片右下角标星收藏中意的方向。</div>`;
+        return;
+      }
+
+      grid.innerHTML = list.map((e) => {
+        const isStar = Boolean(saved.stars[e.id]);
+        const note = saved.notes[e.id] || "";
+        return `
+          <article class="card ${isStar ? "is-starred" : ""}">
+            <div class="preview-box" data-open-stage="${e.id}" title="点击全屏互动试玩">
+              <iframe src="./${e.dir}/index.html" loading="lazy" tabindex="-1" title="方案 ${e.id} 预览"></iframe>
+              <div class="preview-overlay">
+                <span class="scheme-num">方案 ${e.id}</span>
+                ${revealed ? `<span class="author-badge">${e.author}</span>` : ""}
+              </div>
+            </div>
+            <div class="card-body">
+              <div class="card-top">
+                <div>
+                  <h2 class="card-title">方案 ${e.id} · ${e.codename}</h2>
+                  <div class="card-tag">${e.tagline}</div>
+                </div>
+              </div>
+              <div class="meta-row">
+                <span class="chip">${e.paradigm}</span>
+                <span class="chip">${e.tone}</span>
+              </div>
+              <input class="note-input" type="text" data-note="${e.id}" value="${note.replace(/"/g, "&quot;")}" placeholder="写一句评审感受（自动保存在本地）..." />
+              <div class="card-actions">
+                <button type="button" class="star-btn" data-star="${e.id}" aria-pressed="${isStar}">
+                  <span>${isStar ? "已收藏 ★" : "收藏对比 ☆"}</span>
+                </button>
+                <div style="display:flex;gap:8px">
+                  <button type="button" class="btn" style="padding:6px 10px;font-size:12px" data-open-stage="${e.id}">弹窗试玩</button>
+                  <a class="btn btn-primary" style="padding:6px 10px;font-size:12px" href="./${e.dir}/index.html" target="_blank" rel="noopener">新标签打开</a>
+                </div>
+              </div>
+            </div>
+          </article>
+        `;
+      }).join("");
+
+      for (const el of grid.querySelectorAll("[data-open-stage]")) {
+        el.addEventListener("click", () => openStage(el.getAttribute("data-open-stage")));
+      }
+      for (const el of grid.querySelectorAll("[data-star]")) {
+        el.addEventListener("click", () => {
+          const id = el.getAttribute("data-star");
+          saved.stars[id] = !saved.stars[id];
+          persist();
+          render();
+        });
+      }
+      for (const el of grid.querySelectorAll("[data-note]")) {
+        el.addEventListener("input", () => {
+          saved.notes[el.getAttribute("data-note")] = el.value;
+          persist();
+        });
+      }
+    }
+
+    const dlg = document.getElementById("stage-dialog");
+    const frame = document.getElementById("stage-frame");
+
+    function loadStageByIndex(idx) {
+      currentIdx = (idx + ENTRIES.length) % ENTRIES.length;
+      const e = ENTRIES[currentIdx];
+      document.getElementById("stage-title").textContent = `方案 ${e.id} · ${e.codename} — ${e.tagline}`;
+      const ab = document.getElementById("stage-author");
+      if (revealed) {
+        ab.textContent = e.author;
+        ab.style.display = "inline-block";
+      } else {
+        ab.style.display = "none";
+      }
+      document.getElementById("btn-open-new").href = `./${e.dir}/index.html`;
+      frame.src = `./${e.dir}/index.html`;
+    }
+
+    function openStage(id) {
+      const idx = ENTRIES.findIndex((e) => e.id === id);
+      loadStageByIndex(idx >= 0 ? idx : 0);
+      if (!dlg.open) dlg.showModal();
+    }
+
+    document.getElementById("btn-reveal").addEventListener("click", (ev) => {
+      revealed = !revealed;
+      ev.currentTarget.setAttribute("aria-pressed", String(revealed));
+      ev.currentTarget.textContent = revealed ? "隐藏作者（回盲选）" : "揭晓三方作者";
+      render();
+      if (dlg.open) loadStageByIndex(currentIdx);
+    });
+
+    for (const p of document.querySelectorAll(".pill[data-f]")) {
+      p.addEventListener("click", () => {
+        filterMode = p.getAttribute("data-f");
+        for (const x of document.querySelectorAll(".pill[data-f]")) {
+          x.setAttribute("aria-pressed", String(x === p));
+        }
+        render();
+      });
+    }
+
+    document.getElementById("btn-prev-scheme").addEventListener("click", () => loadStageByIndex(currentIdx - 1));
+    document.getElementById("btn-next-scheme").addEventListener("click", () => loadStageByIndex(currentIdx + 1));
+    document.getElementById("btn-vp-desktop").addEventListener("click", () => frame.classList.remove("is-mobile"));
+    document.getElementById("btn-vp-mobile").addEventListener("click", () => frame.classList.add("is-mobile"));
+    document.getElementById("btn-close-stage").addEventListener("click", () => dlg.close());
+
+    render();
+  </script>
+</body>
+</html>

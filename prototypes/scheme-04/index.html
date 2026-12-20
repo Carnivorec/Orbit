@@ -1,0 +1,859 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("orbit-scheme04-color-scheme");
+        if (saved === "light" || saved === "dark") {
+          document.querySelector('meta[name="color-scheme"]').content = saved;
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <title>Orbit — orbit.carnivoretech.com</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <!-- Inline SVG optical lens filters for liquid glass refraction -->
+  <svg class="svg-defs" width="0" height="0" aria-hidden="true" focusable="false">
+    <defs>
+      <filter id="lg-refract-pill" x="-8%" y="-8%" width="116%" height="116%" color-interpolation-filters="sRGB">
+        <feTurbulence type="fractalNoise" baseFrequency="0.014 0.022" numOctaves="2" seed="7" result="noise"/>
+        <feGaussianBlur in="noise" stdDeviation="2.4" result="smoothNoise"/>
+        <feDisplacementMap in="SourceGraphic" in2="smoothNoise" scale="8" xChannelSelector="R" yChannelSelector="G"/>
+      </filter>
+      <filter id="lg-refract-lens" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">
+        <feTurbulence type="fractalNoise" baseFrequency="0.018 0.018" numOctaves="2" seed="19" result="lensNoise"/>
+        <feGaussianBlur in="lensNoise" stdDeviation="3" result="softLens"/>
+        <feDisplacementMap in="SourceGraphic" in2="softLens" scale="12" xChannelSelector="R" yChannelSelector="B"/>
+      </filter>
+    </defs>
+  </svg>
+
+  <!-- Layer 0: Fluid Optical Aurora & Orbital Arcs Canvas -->
+  <canvas id="optical-canvas" class="optical-canvas" aria-hidden="true"></canvas>
+  <div class="optical-grain" aria-hidden="true"></div>
+
+  <!-- Neutral Passkey Lock Screen Overlay (Capability #1: strictly neutral surface) -->
+  <section id="lock-screen" class="lock-screen" hidden aria-label="身份验证">
+    <div class="lock-topbar">
+      <div class="lg-capsule utility-capsule" role="toolbar" aria-label="显示偏好">
+        <button type="button" class="icon-btn motion-toggle-btn" data-action="toggle-motion" aria-label="暂停背景动效" title="暂停背景动效">
+          <span class="icon-slot" data-icon="pause"></span>
+        </button>
+        <button type="button" class="icon-btn theme-toggle-btn" data-action="toggle-theme" aria-label="切换明暗外观" title="切换明暗外观">
+          <span class="theme-icon-light" data-icon="moon" aria-hidden="true"></span>
+          <span class="theme-icon-dark" data-icon="sun" aria-hidden="true"></span>
+        </button>
+      </div>
+    </div>
+
+    <div class="lock-stage">
+      <div class="lg-surface lock-card" data-sheen>
+        <div class="lock-emblem" aria-hidden="true">
+          <span class="lock-emblem-ring"></span>
+          <span class="lock-emblem-core" data-icon="orbit" data-icon-size="34"></span>
+        </div>
+
+        <h1 class="lock-title" tabindex="-1">Orbit</h1>
+        <p class="lock-domain">orbit.carnivoretech.com</p>
+
+        <div id="passkey-status-pill" class="lock-status-pill" aria-live="polite" hidden>
+          <span class="lock-status-spinner" aria-hidden="true"></span>
+          <span id="passkey-status-text">正在等待通行密钥验证…</span>
+        </div>
+
+        <button type="button" id="btn-passkey-login" class="lg-btn lg-btn-primary lg-btn-lg lock-primary-btn">
+          <span class="btn-icon" data-icon="key" data-icon-size="18"></span>
+          <span class="btn-label">使用通行密钥登录</span>
+        </button>
+
+        <div class="lock-divider" aria-hidden="true"><span>或</span></div>
+
+        <button type="button" id="btn-toggle-recovery" class="lg-btn lg-btn-ghost lock-recovery-toggle" aria-expanded="false" aria-controls="recovery-panel">
+          <span class="btn-icon" data-icon="terminal" data-icon-size="15"></span>
+          <span>使用一次性恢复链接 / CLI 登录码</span>
+        </button>
+
+        <form id="recovery-panel" class="recovery-panel" hidden novalidate>
+          <label class="sr-only" for="recovery-code-input">一次性恢复链接或 CLI 登录码</label>
+          <div class="recovery-input-row">
+            <input
+              id="recovery-code-input"
+              type="text"
+              class="lg-input mono"
+              placeholder="粘贴恢复链接或输入 orb_cli_..."
+              autocomplete="one-time-code"
+              spellcheck="false"
+            >
+            <button type="submit" class="lg-btn lg-btn-primary">验证</button>
+          </div>
+          <p id="recovery-error" class="form-hint form-error" role="alert" hidden></p>
+          <p class="form-hint">也可点击填入示例令牌：<button type="button" class="text-link mono" id="btn-fill-recovery">orb_cli_9f4a82e1</button></p>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main Application Shell -->
+  <div id="app-shell" class="app-shell">
+    <!-- Layer 2: Floating Top Spatial Bar -->
+    <header class="top-chrome">
+      <div class="top-chrome-inner">
+        <!-- Brand Capsule -->
+        <button type="button" class="lg-capsule brand-capsule" id="btn-brand-home" aria-label="Orbit 首页">
+          <span class="brand-orb" data-icon="orbit" data-icon-size="18"></span>
+          <span class="brand-text">
+            <span class="brand-name">Orbit</span>
+            <span class="brand-meta" id="brand-clock">CST 15:40</span>
+          </span>
+        </button>
+
+        <!-- Centerpiece: Dynamic Island Browser Mutex Capsule -->
+        <div class="island-anchor" id="island-anchor">
+          <div class="lg-island" id="dynamic-island" data-expanded="false">
+            <button
+              type="button"
+              class="island-trigger"
+              id="island-trigger"
+              aria-expanded="false"
+              aria-controls="island-panel"
+            >
+              <span class="island-pulse" id="island-pulse" aria-hidden="true"></span>
+              <span class="island-slot-pill mono" id="island-slot-count">1/1</span>
+              <span class="island-label" id="island-summary">点115 · 小号</span>
+              <span class="island-queue-badge" id="island-queue-badge">排队 1</span>
+              <span class="island-chevron" data-icon="chevronRight" data-icon-size="14"></span>
+            </button>
+
+            <div class="island-panel" id="island-panel" hidden>
+              <div class="island-panel-head">
+                <div>
+                  <div class="island-panel-title">浏览器互斥通道</div>
+                  <div class="island-panel-sub">并发上限 1 · 保障小内存主机稳定运行</div>
+                </div>
+                <div class="island-mem-chip mono" id="island-mem-chip">
+                  <span data-icon="cpu" data-icon-size="13"></span>
+                  <span id="island-mem-text">1.92 / 3.89 GB</span>
+                </div>
+              </div>
+
+              <div class="island-active-box" id="island-active-box">
+                <!-- Populated dynamically -->
+              </div>
+
+              <div class="island-queue-section">
+                <div class="island-section-label">
+                  <span>等待队列</span>
+                  <span class="island-http-hint">纯 HTTP 任务免排队直通</span>
+                </div>
+                <div class="island-queue-list" id="island-queue-list">
+                  <!-- Populated dynamically -->
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Utility Capsule (Single global spot for Motion Pause, Theme, Lock) -->
+        <div class="lg-capsule utility-capsule" role="toolbar" aria-label="控制台操作">
+          <button type="button" class="icon-btn motion-toggle-btn" data-action="toggle-motion" aria-label="暂停背景动效" title="暂停背景动效">
+            <span class="icon-slot" data-icon="pause" data-icon-size="16"></span>
+          </button>
+          <button type="button" class="icon-btn theme-toggle-btn" data-action="toggle-theme" aria-label="切换明暗外观" title="切换明暗外观">
+            <span class="theme-icon-light" data-icon="moon" data-icon-size="16" aria-hidden="true"></span>
+            <span class="theme-icon-dark" data-icon="sun" data-icon-size="16" aria-hidden="true"></span>
+          </button>
+          <span class="capsule-sep" aria-hidden="true"></span>
+          <button type="button" class="icon-btn lock-btn" id="btn-lock-console" aria-label="锁定并预览登录页" title="锁定控制台">
+            <span data-icon="lock" data-icon-size="16"></span>
+            <span class="lock-btn-text">锁定</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Layer 1: Primary Spatial Workspace -->
+    <main class="workspace-main" id="workspace-main">
+      <!-- VIEW 1: Tasks Overview & Lifecycle -->
+      <section id="view-jobs" class="view-section" data-view="jobs" aria-labelledby="heading-jobs">
+        <div class="view-hero">
+          <div class="view-hero-copy">
+            <h1 id="heading-jobs" class="view-title" tabindex="-1">任务实例</h1>
+            <p class="view-subtitle" id="jobs-hero-summary">共 9 个调度实例 · 今日运行正常 5 项，2 项待处理</p>
+          </div>
+          <div class="view-hero-actions">
+            <button type="button" class="lg-btn lg-btn-primary" id="btn-open-new-job">
+              <span class="btn-icon" data-icon="plus" data-icon-size="16"></span>
+              <span>新建实例</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Unified Filter & Search Glass Bar -->
+        <div class="lg-surface filter-bar" data-sheen>
+          <div class="status-filter-strip" id="status-filter-strip" role="tablist" aria-label="按状态筛选">
+            <!-- Populated dynamically with counts -->
+          </div>
+          <div class="filter-controls">
+            <div class="search-field">
+              <span class="search-icon" data-icon="search" data-icon-size="15"></span>
+              <label class="sr-only" for="job-search-input">搜索任务实例</label>
+              <input id="job-search-input" type="search" class="lg-input search-input" placeholder="搜索实例、插件或代理…">
+            </div>
+            <label class="sr-only" for="job-engine-filter">按执行引擎筛选</label>
+            <select id="job-engine-filter" class="lg-select">
+              <option value="all">全部通道</option>
+              <option value="browser">浏览器互斥通道</option>
+              <option value="http">纯 HTTP 直通</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Task Cards Optical Matrix -->
+        <div class="jobs-grid" id="jobs-grid" aria-live="polite">
+          <!-- Populated dynamically -->
+        </div>
+      </section>
+
+      <!-- VIEW 2: Plugin Code Workbench -->
+      <section id="view-plugins" class="view-section" data-view="plugins" hidden aria-labelledby="heading-plugins">
+        <div class="view-hero">
+          <div class="view-hero-copy">
+            <h1 id="heading-plugins" class="view-title" tabindex="-1">插件工作台</h1>
+            <p class="view-subtitle" id="plugins-hero-summary">7 个已注册模板 · 支持在线编辑、静态语法校验与零停机热重载</p>
+          </div>
+          <div class="view-hero-actions">
+            <button type="button" class="lg-btn lg-btn-primary" id="btn-open-new-plugin">
+              <span class="btn-icon" data-icon="plus" data-icon-size="16"></span>
+              <span>新建插件</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="workbench-layout">
+          <!-- Left Pane: Plugin List & Multi-file Explorer -->
+          <aside class="lg-surface workbench-sidebar" data-sheen aria-label="插件与文件列表">
+            <div class="pane-head">
+              <span class="pane-title">插件目录</span>
+              <span class="pane-count mono" id="plugin-count-badge">7</span>
+            </div>
+            <div class="plugin-list" id="plugin-list">
+              <!-- Populated dynamically -->
+            </div>
+          </aside>
+
+          <!-- Right Pane: Multi-file Editor + Validator + Dry-run -->
+          <div class="lg-surface workbench-editor-pane" data-sheen>
+            <div class="editor-plugin-header" id="editor-plugin-header">
+              <!-- Populated dynamically -->
+            </div>
+
+            <div class="editor-file-bar">
+              <div class="file-tabs" id="plugin-file-tabs" role="tablist" aria-label="插件文件">
+                <!-- Populated dynamically -->
+              </div>
+              <div class="editor-actions">
+                <button type="button" class="lg-btn lg-btn-glass" id="btn-plugin-new-instance">
+                  <span class="btn-icon" data-icon="plus" data-icon-size="14"></span>
+                  <span>以此建实例</span>
+                </button>
+                <button type="button" class="lg-btn lg-btn-glass" id="btn-plugin-dryrun">
+                  <span class="btn-icon" data-icon="play" data-icon-size="14"></span>
+                  <span>试运行</span>
+                </button>
+                <button type="button" class="lg-btn lg-btn-primary" id="btn-plugin-reload">
+                  <span class="btn-icon" data-icon="zap" data-icon-size="14"></span>
+                  <span>语法校验并热重载</span>
+                </button>
+              </div>
+            </div>
+
+            <div id="editor-diagnostic" class="editor-diagnostic" role="alert" hidden></div>
+
+            <div class="code-editor-wrap">
+              <div class="code-gutter mono" id="code-gutter" aria-hidden="true"></div>
+              <label class="sr-only" for="plugin-code-textarea">插件代码编辑区</label>
+              <textarea
+                id="plugin-code-textarea"
+                class="code-textarea mono"
+                spellcheck="false"
+                autocapitalize="off"
+                autocomplete="off"
+                autocorrect="off"
+              ></textarea>
+            </div>
+
+            <div class="dryrun-console">
+              <div class="dryrun-head">
+                <span class="dryrun-title">
+                  <span data-icon="terminal" data-icon-size="14"></span>
+                  <span>校验与试运行输出</span>
+                </span>
+                <button type="button" class="text-link" id="btn-clear-dryrun">清空</button>
+              </div>
+              <pre class="dryrun-output mono" id="dryrun-output">就绪。修改代码后点击「语法校验并热重载」，或点击「试运行」观察执行结果。</pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: Proxies, Notifications & Security -->
+      <section id="view-settings" class="view-section" data-view="settings" hidden aria-labelledby="heading-settings">
+        <div class="view-hero">
+          <div class="view-hero-copy">
+            <h1 id="heading-settings" class="view-title" tabindex="-1">网络、通知与安全</h1>
+            <p class="view-subtitle">统一管理出口代理池、消息推送通道与通行密钥凭证</p>
+          </div>
+        </div>
+
+        <div class="settings-stack">
+          <!-- Section 1: Named Proxy Pool -->
+          <section class="lg-surface settings-card" data-sheen aria-labelledby="sec-proxies-title">
+            <div class="settings-card-head">
+              <div class="settings-head-left">
+                <span class="settings-icon-badge" data-icon="globe" data-icon-size="18"></span>
+                <div>
+                  <h2 id="sec-proxies-title" class="settings-title">命名代理池</h2>
+                  <p class="settings-desc">为不同站点实例分配独立出口网络，随时检测实时延迟与出口归属地</p>
+                </div>
+              </div>
+              <button type="button" class="lg-btn lg-btn-primary" id="btn-open-new-proxy">
+                <span class="btn-icon" data-icon="plus" data-icon-size="15"></span>
+                <span>新增代理</span>
+              </button>
+            </div>
+
+            <div class="proxy-grid" id="proxy-grid">
+              <!-- Populated dynamically -->
+            </div>
+          </section>
+
+          <!-- Section 2: Notification Center -->
+          <section class="lg-surface settings-card" data-sheen aria-labelledby="sec-notify-title">
+            <div class="settings-card-head">
+              <div class="settings-head-left">
+                <span class="settings-icon-badge" data-icon="bell" data-icon-size="18"></span>
+                <div>
+                  <h2 id="sec-notify-title" class="settings-title">通知中心</h2>
+                  <p class="settings-desc">配置实时异常告警通道与每日汇总晨报，各任务实例可独立设定触发档位</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="notify-grid">
+              <!-- Telegram Card -->
+              <div class="lg-subcard notify-panel">
+                <div class="subcard-head">
+                  <div class="subcard-title-group">
+                    <span data-icon="send" data-icon-size="16"></span>
+                    <h3>Telegram Bot</h3>
+                  </div>
+                  <label class="lg-switch" aria-label="启用 Telegram 通知">
+                    <input type="checkbox" id="tg-enabled-switch" role="switch">
+                    <span class="switch-track"><span class="switch-thumb"></span></span>
+                  </label>
+                </div>
+
+                <div class="field-group">
+                  <label class="field-label" for="tg-bot-token">Bot Token</label>
+                  <input id="tg-bot-token" type="text" class="lg-input mono" autocomplete="off">
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="tg-chat-id">Chat ID</label>
+                  <input id="tg-chat-id" type="text" class="lg-input mono" autocomplete="off">
+                </div>
+                <div class="inline-toggle-row">
+                  <span class="inline-toggle-label">失败或需介入时附带现场截图</span>
+                  <label class="lg-switch" aria-label="附带现场截图">
+                    <input type="checkbox" id="tg-shot-switch" role="switch">
+                    <span class="switch-track"><span class="switch-thumb"></span></span>
+                  </label>
+                </div>
+                <div class="subcard-footer">
+                  <span class="status-note" id="tg-test-status"></span>
+                  <button type="button" class="lg-btn lg-btn-glass" id="btn-test-telegram">
+                    <span class="btn-icon" data-icon="send" data-icon-size="14"></span>
+                    <span>发送测试消息</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Webhook + Daily Digest Stack -->
+              <div class="notify-side-stack">
+                <div class="lg-subcard notify-panel">
+                  <div class="subcard-head">
+                    <div class="subcard-title-group">
+                      <span data-icon="activity" data-icon-size="16"></span>
+                      <h3>通用 Webhook</h3>
+                    </div>
+                    <label class="lg-switch" aria-label="启用通用 Webhook">
+                      <input type="checkbox" id="wh-enabled-switch" role="switch">
+                      <span class="switch-track"><span class="switch-thumb"></span></span>
+                    </label>
+                  </div>
+                  <div class="webhook-row">
+                    <label class="sr-only" for="wh-method">请求方法</label>
+                    <select id="wh-method" class="lg-select wh-method-select">
+                      <option value="POST">POST</option>
+                      <option value="PUT">PUT</option>
+                    </select>
+                    <label class="sr-only" for="wh-url">Webhook 地址</label>
+                    <input id="wh-url" type="url" class="lg-input mono" placeholder="https://hooks.example.com/orbit">
+                  </div>
+                  <div class="subcard-footer">
+                    <span class="status-note" id="wh-test-status"></span>
+                    <button type="button" class="lg-btn lg-btn-glass" id="btn-test-webhook">测试推送</button>
+                  </div>
+                </div>
+
+                <div class="lg-subcard notify-panel">
+                  <div class="subcard-head">
+                    <div class="subcard-title-group">
+                      <span data-icon="clock" data-icon-size="16"></span>
+                      <h3>每日合并晨报</h3>
+                    </div>
+                    <label class="lg-switch" aria-label="启用每日合并晨报">
+                      <input type="checkbox" id="digest-enabled-switch" role="switch">
+                      <span class="switch-track"><span class="switch-thumb"></span></span>
+                    </label>
+                  </div>
+                  <div class="digest-controls">
+                    <div class="field-inline">
+                      <label class="field-label" for="digest-time">推送时刻</label>
+                      <input id="digest-time" type="time" class="lg-input mono digest-time-input">
+                    </div>
+                    <div class="inline-toggle-row compact">
+                      <span class="inline-toggle-label">仅存在异常时发送</span>
+                      <label class="lg-switch" aria-label="仅存在异常时发送晨报">
+                        <input type="checkbox" id="digest-issues-switch" role="switch">
+                        <span class="switch-track"><span class="switch-thumb"></span></span>
+                      </label>
+                    </div>
+                  </div>
+                  <p class="digest-preview" id="digest-preview"></p>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Section 3: Passkey Management -->
+          <section class="lg-surface settings-card" data-sheen aria-labelledby="sec-passkey-title">
+            <div class="settings-card-head">
+              <div class="settings-head-left">
+                <span class="settings-icon-badge" data-icon="shield" data-icon-size="18"></span>
+                <div>
+                  <h2 id="sec-passkey-title" class="settings-title">通行密钥 (Passkey)</h2>
+                  <p class="settings-desc">基于 WebAuthn 硬件与跨端密码管理器鉴权，避免弱口令暴露风险</p>
+                </div>
+              </div>
+              <button type="button" class="lg-btn lg-btn-primary" id="btn-open-bind-passkey">
+                <span class="btn-icon" data-icon="key" data-icon-size="15"></span>
+                <span>生成 CLI 一次性绑定指令</span>
+              </button>
+            </div>
+
+            <div class="passkey-list" id="passkey-list">
+              <!-- Populated dynamically -->
+            </div>
+          </section>
+        </div>
+      </section>
+    </main>
+
+    <!-- Layer 2: Bottom Floating Glass Capsule Dock -->
+    <nav class="floating-dock-wrap" aria-label="主导航">
+      <div class="lg-capsule floating-dock" id="floating-dock" role="tablist">
+        <span class="dock-indicator" id="dock-indicator" aria-hidden="true"></span>
+        <button type="button" class="dock-item" role="tab" data-nav="jobs" aria-selected="true">
+          <span class="dock-icon" data-icon="layers" data-icon-size="18"></span>
+          <span class="dock-label">任务实例</span>
+          <span class="dock-badge" id="dock-badge-jobs" hidden></span>
+        </button>
+        <button type="button" class="dock-item" role="tab" data-nav="plugins" aria-selected="false">
+          <span class="dock-icon" data-icon="code" data-icon-size="18"></span>
+          <span class="dock-label">插件工作台</span>
+          <span class="dock-count mono" id="dock-count-plugins">7</span>
+        </button>
+        <button type="button" class="dock-item" role="tab" data-nav="settings" aria-selected="false">
+          <span class="dock-icon" data-icon="sliders" data-icon-size="18"></span>
+          <span class="dock-label">网络与安全</span>
+        </button>
+      </div>
+    </nav>
+  </div>
+
+  <!-- ======================================================================
+       LAYER 3: NATIVE TOP-LAYER <dialog> MODALS & INSPECTOR DRAWER
+       (No role="dialog" / aria-modal; strict closedby="any" + overscroll-behavior)
+       ====================================================================== -->
+
+  <!-- 1. Job Inspector Slide-Over Glass Drawer -->
+  <dialog id="job-drawer" class="lg-drawer" closedby="any" aria-labelledby="drawer-job-title">
+    <div class="drawer-shell">
+      <div class="drawer-header">
+        <div class="drawer-title-wrap">
+          <div class="drawer-status-row" id="drawer-status-row"></div>
+          <h1 id="drawer-job-title" class="drawer-title">任务详情</h1>
+          <p id="drawer-plugin-sub" class="drawer-sub"></p>
+        </div>
+        <button type="button" class="icon-btn drawer-close-btn" data-close-dialog="job-drawer" aria-label="关闭详情面板">
+          <span data-icon="close" data-icon-size="18"></span>
+        </button>
+      </div>
+
+      <div class="drawer-body" id="drawer-body">
+        <!-- Populated dynamically -->
+      </div>
+
+      <div class="drawer-footer" id="drawer-footer">
+        <!-- Populated dynamically -->
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 2. Session Rescue Modal (QR / SMS-2FA / Cookie 3-in-1) -->
+  <dialog id="rescue-dialog" class="lg-dialog rescue-dialog" closedby="any" aria-labelledby="rescue-title">
+    <div class="dialog-shell">
+      <div class="dialog-head">
+        <div>
+          <h1 id="rescue-title" class="dialog-title">会话急救</h1>
+          <p id="rescue-subtitle" class="dialog-subtitle"></p>
+        </div>
+        <button type="button" class="icon-btn" data-close-dialog="rescue-dialog" aria-label="关闭会话急救弹窗">
+          <span data-icon="close" data-icon-size="18"></span>
+        </button>
+      </div>
+
+      <div class="rescue-tabs" role="tablist" aria-label="会话恢复方式">
+        <button type="button" class="seg-btn" role="tab" data-rescue-tab="qr" aria-selected="true">
+          <span data-icon="qr" data-icon-size="15"></span>
+          <span>扫码登录</span>
+        </button>
+        <button type="button" class="seg-btn" role="tab" data-rescue-tab="otp" aria-selected="false">
+          <span data-icon="shield" data-icon-size="15"></span>
+          <span>短信 / 2FA</span>
+        </button>
+        <button type="button" class="seg-btn" role="tab" data-rescue-tab="cookie" aria-selected="false">
+          <span data-icon="key" data-icon-size="15"></span>
+          <span>粘贴 Cookie</span>
+        </button>
+      </div>
+
+      <!-- Tab 1: QR Login -->
+      <div class="rescue-panel" id="rescue-panel-qr" role="tabpanel">
+        <div class="qr-slot-picker" role="radiogroup" aria-label="选择终端槽位">
+          <button type="button" class="slot-chip" data-qr-slot="tv" aria-checked="true">tv · 独立端不互踢</button>
+          <button type="button" class="slot-chip" data-qr-slot="wechatmini" aria-checked="false">wechatmini</button>
+          <button type="button" class="slot-chip" data-qr-slot="alipaymini" aria-checked="false">alipaymini</button>
+        </div>
+
+        <div class="qr-stage">
+          <div class="qr-plaque" id="rescue-qr-plaque">
+            <div class="qr-svg-wrap" id="rescue-qr-svg"></div>
+            <div class="qr-scan-beam" aria-hidden="true"></div>
+            <div class="qr-overlay-state" id="qr-overlay-state" hidden></div>
+          </div>
+          <div class="qr-steps" aria-live="polite">
+            <div class="qr-step" data-step="wait" data-active="true">
+              <span class="step-dot"></span>
+              <span>等待手机端扫描二维码</span>
+            </div>
+            <div class="qr-step" data-step="scanned" data-active="false">
+              <span class="step-dot"></span>
+              <span>已扫码，正在等待授权确认</span>
+            </div>
+            <div class="qr-step" data-step="done" data-active="false">
+              <span class="step-dot"></span>
+              <span>登录成功，自动解除冷却并恢复调度</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="dialog-actions">
+          <button type="button" class="lg-btn lg-btn-glass" id="btn-refresh-qr">
+            <span class="btn-icon" data-icon="refresh" data-icon-size="15"></span>
+            <span>刷新二维码</span>
+          </button>
+          <button type="button" class="lg-btn lg-btn-primary" id="btn-sim-qr-confirm" autofocus>
+            <span class="btn-icon" data-icon="checkCircle" data-icon-size="16"></span>
+            <span>模拟扫码确认</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Tab 2: SMS / 2FA OTP -->
+      <form class="rescue-panel" id="rescue-panel-otp" role="tabpanel" hidden novalidate>
+        <p class="panel-lead">输入收到的 6 位短信验证码或认证器 TOTP 动态码，提交后立即恢复当前会话。</p>
+        <div class="otp-boxes" id="otp-boxes" aria-label="6 位验证码">
+          <input type="text" inputmode="numeric" maxlength="1" class="otp-digit mono" aria-label="第 1 位" autocomplete="one-time-code">
+          <input type="text" inputmode="numeric" maxlength="1" class="otp-digit mono" aria-label="第 2 位">
+          <input type="text" inputmode="numeric" maxlength="1" class="otp-digit mono" aria-label="第 3 位">
+          <input type="text" inputmode="numeric" maxlength="1" class="otp-digit mono" aria-label="第 4 位">
+          <input type="text" inputmode="numeric" maxlength="1" class="otp-digit mono" aria-label="第 5 位">
+          <input type="text" inputmode="numeric" maxlength="1" class="otp-digit mono" aria-label="第 6 位">
+        </div>
+        <p class="form-hint">快捷测试：<button type="button" class="text-link mono" id="btn-fill-otp">填入 482916</button></p>
+        <p id="otp-error" class="form-hint form-error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <button type="button" class="lg-btn lg-btn-glass" data-close-dialog="rescue-dialog">取消</button>
+          <button type="submit" class="lg-btn lg-btn-primary" id="btn-submit-otp">验证并恢复</button>
+        </div>
+      </form>
+
+      <!-- Tab 3: Paste Cookie -->
+      <form class="rescue-panel" id="rescue-panel-cookie" role="tabpanel" hidden novalidate>
+        <p class="panel-lead">粘贴浏览器请求头中的 Cookie 字符串，校验有效键值后自动写入该实例的加密会话存储。</p>
+        <label class="sr-only" for="cookie-textarea">Cookie 字符串</label>
+        <textarea
+          id="cookie-textarea"
+          class="lg-textarea mono"
+          rows="4"
+          placeholder="UID=34819204_A1_1766198400; CID=9f3a81e2c4d7; SEID=72a90e..."
+          spellcheck="false"
+        ></textarea>
+        <div class="cookie-meta-row">
+          <span class="form-hint" id="cookie-parse-hint">尚未检测到键值对</span>
+          <button type="button" class="text-link" id="btn-fill-cookie">填入示例 Cookie</button>
+        </div>
+        <p id="cookie-error" class="form-hint form-error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <button type="button" class="lg-btn lg-btn-glass" data-close-dialog="rescue-dialog">取消</button>
+          <button type="submit" class="lg-btn lg-btn-primary" id="btn-submit-cookie">校验并保存</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- 3. Screenshot Lightbox Dialog -->
+  <dialog id="lightbox-dialog" class="lg-dialog lightbox-dialog" closedby="any" aria-labelledby="lightbox-title">
+    <div class="dialog-shell">
+      <div class="dialog-head">
+        <div>
+          <h1 id="lightbox-title" class="dialog-title">执行现场截图</h1>
+          <p id="lightbox-meta" class="dialog-subtitle mono"></p>
+        </div>
+        <button type="button" class="icon-btn" data-close-dialog="lightbox-dialog" aria-label="关闭截图预览" autofocus>
+          <span data-icon="close" data-icon-size="18"></span>
+        </button>
+      </div>
+      <div class="lightbox-frame">
+        <img id="lightbox-img" src="" alt="任务执行现场截图">
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 4. Create Job Instance Dialog -->
+  <dialog id="new-job-dialog" class="lg-dialog form-dialog" closedby="any" aria-labelledby="new-job-title">
+    <form id="new-job-form" class="dialog-shell" novalidate>
+      <div class="dialog-head">
+        <div>
+          <h1 id="new-job-title" class="dialog-title">新建任务实例</h1>
+          <p class="dialog-subtitle">同一插件模板可创建多个独立实例，分别绑定账号与出口代理</p>
+        </div>
+        <button type="button" class="icon-btn" data-close-dialog="new-job-dialog" aria-label="关闭新建实例弹窗">
+          <span data-icon="close" data-icon-size="18"></span>
+        </button>
+      </div>
+
+      <div class="dialog-form-grid">
+        <div class="field-group">
+          <label class="field-label" for="nj-plugin">所属插件模板</label>
+          <select id="nj-plugin" class="lg-select"></select>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="nj-name">实例名称</label>
+          <input id="nj-name" type="text" class="lg-input" placeholder="例如：115 周年三重礼 · 家庭号" required autofocus>
+        </div>
+        <div class="field-row-2">
+          <div class="field-group">
+            <label class="field-label" for="nj-cron">Cron 表达式</label>
+            <input id="nj-cron" type="text" class="lg-input mono" placeholder="15 8 * * *" required>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="nj-jitter">随机延迟（秒）</label>
+            <input id="nj-jitter" type="number" min="0" max="3600" class="lg-input mono" value="300">
+          </div>
+        </div>
+        <div class="field-row-2">
+          <div class="field-group">
+            <label class="field-label" for="nj-proxy">绑定代理</label>
+            <select id="nj-proxy" class="lg-select"></select>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="nj-notify">通知策略</label>
+            <select id="nj-notify" class="lg-select">
+              <option value="on_fail">仅失败或需介入</option>
+              <option value="on_success">仅成功</option>
+              <option value="always">成功与失败都推</option>
+              <option value="silent">静默</option>
+            </select>
+          </div>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="nj-slot">账号/槽位备注（可选）</label>
+          <input id="nj-slot" type="text" class="lg-input" placeholder="例如：tv · 家庭号 或 独立 Cookie">
+        </div>
+        <p id="nj-error" class="form-hint form-error" role="alert" hidden></p>
+      </div>
+
+      <div class="dialog-actions">
+        <button type="button" class="lg-btn lg-btn-glass" data-close-dialog="new-job-dialog">取消</button>
+        <button type="submit" class="lg-btn lg-btn-primary">创建实例</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 5. Create Plugin Wizard Dialog -->
+  <dialog id="new-plugin-dialog" class="lg-dialog form-dialog" closedby="any" aria-labelledby="new-plugin-title">
+    <form id="new-plugin-form" class="dialog-shell" novalidate>
+      <div class="dialog-head">
+        <div>
+          <h1 id="new-plugin-title" class="dialog-title">新建插件模板</h1>
+          <p class="dialog-subtitle">自动生成标准插件骨架，创建后可立即在线编辑与热重载</p>
+        </div>
+        <button type="button" class="icon-btn" data-close-dialog="new-plugin-dialog" aria-label="关闭新建插件弹窗">
+          <span data-icon="close" data-icon-size="18"></span>
+        </button>
+      </div>
+
+      <div class="dialog-form-grid">
+        <div class="field-row-2">
+          <div class="field-group">
+            <label class="field-label" for="np-id">插件标识 (snake_case)</label>
+            <input id="np-id" type="text" class="lg-input mono" placeholder="v2ex_daily" required autofocus>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="np-name">显示名称</label>
+            <input id="np-name" type="text" class="lg-input" placeholder="V2EX 每日铜币领取" required>
+          </div>
+        </div>
+        <div class="field-row-2">
+          <div class="field-group">
+            <label class="field-label" for="np-engine">默认执行引擎</label>
+            <select id="np-engine" class="lg-select">
+              <option value="http">纯 HTTP（免排队）</option>
+              <option value="chromium">Chromium（浏览器互斥）</option>
+              <option value="camoufox">Camoufox（防检测互斥）</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="np-cron">默认 Cron</label>
+            <input id="np-cron" type="text" class="lg-input mono" value="20 7 * * *">
+          </div>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="np-desc">功能说明</label>
+          <input id="np-desc" type="text" class="lg-input" placeholder="一句话说明该模板的自动化流程">
+        </div>
+        <p id="np-error" class="form-hint form-error" role="alert" hidden></p>
+      </div>
+
+      <div class="dialog-actions">
+        <button type="button" class="lg-btn lg-btn-glass" data-close-dialog="new-plugin-dialog">取消</button>
+        <button type="submit" class="lg-btn lg-btn-primary">生成并打开</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 6. Add / Edit Proxy Dialog -->
+  <dialog id="proxy-dialog" class="lg-dialog form-dialog" closedby="any" aria-labelledby="proxy-dialog-title">
+    <form id="proxy-form" class="dialog-shell" novalidate>
+      <div class="dialog-head">
+        <div>
+          <h1 id="proxy-dialog-title" class="dialog-title">新增命名代理</h1>
+          <p class="dialog-subtitle">支持标准 HTTP 与 SOCKS5 协议端点，保存后可直接绑定至任务实例</p>
+        </div>
+        <button type="button" class="icon-btn" data-close-dialog="proxy-dialog" aria-label="关闭代理弹窗">
+          <span data-icon="close" data-icon-size="18"></span>
+        </button>
+      </div>
+
+      <div class="dialog-form-grid">
+        <input type="hidden" id="px-edit-id">
+        <div class="field-row-2">
+          <div class="field-group">
+            <label class="field-label" for="px-name">代理名称</label>
+            <input id="px-name" type="text" class="lg-input" placeholder="例如：新加坡家宽节点" required autofocus>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="px-protocol">协议类型</label>
+            <select id="px-protocol" class="lg-select">
+              <option value="http">HTTP</option>
+              <option value="socks5">SOCKS5</option>
+            </select>
+          </div>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="px-url">代理地址</label>
+          <input id="px-url" type="text" class="lg-input mono" placeholder="socks5://127.0.0.1:10808" required>
+        </div>
+        <p id="px-error" class="form-hint form-error" role="alert" hidden></p>
+      </div>
+
+      <div class="dialog-actions">
+        <button type="button" class="lg-btn lg-btn-glass" data-close-dialog="proxy-dialog">取消</button>
+        <button type="submit" class="lg-btn lg-btn-primary" id="px-submit-btn">保存代理</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 7. Passkey CLI Bind Dialog -->
+  <dialog id="passkey-bind-dialog" class="lg-dialog form-dialog" closedby="any" aria-labelledby="passkey-bind-title">
+    <div class="dialog-shell">
+      <div class="dialog-head">
+        <div>
+          <h1 id="passkey-bind-title" class="dialog-title">绑定新通行密钥</h1>
+          <p class="dialog-subtitle">在服务器终端执行下方一次性指令，10 分钟内有效</p>
+        </div>
+        <button type="button" class="icon-btn" data-close-dialog="passkey-bind-dialog" aria-label="关闭绑定弹窗">
+          <span data-icon="close" data-icon-size="18"></span>
+        </button>
+      </div>
+
+      <div class="cli-command-box">
+        <code id="cli-bind-code" class="mono"></code>
+        <button type="button" class="lg-btn lg-btn-glass" id="btn-copy-cli">
+          <span class="btn-icon" data-icon="copy" data-icon-size="14"></span>
+          <span id="copy-cli-label">复制</span>
+        </button>
+      </div>
+
+      <div class="dialog-actions">
+        <button type="button" class="lg-btn lg-btn-glass" id="btn-sim-passkey-bound">模拟设备完成绑定</button>
+        <button type="button" class="lg-btn lg-btn-primary" data-close-dialog="passkey-bind-dialog" autofocus>完成</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 8. Universal Destructive Confirmation Dialog -->
+  <dialog id="confirm-dialog" class="lg-dialog confirm-dialog" closedby="any" aria-labelledby="confirm-title">
+    <div class="dialog-shell">
+      <div class="dialog-head">
+        <div>
+          <h1 id="confirm-title" class="dialog-title">确认删除</h1>
+          <p id="confirm-desc" class="dialog-subtitle"></p>
+        </div>
+        <button type="button" class="icon-btn" data-close-dialog="confirm-dialog" aria-label="关闭确认弹窗">
+          <span data-icon="close" data-icon-size="18"></span>
+        </button>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="lg-btn lg-btn-glass" id="confirm-cancel-btn" autofocus>取消</button>
+        <button type="button" class="lg-btn lg-btn-danger" id="confirm-ok-btn">确认删除</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Toast Live Region -->
+  <div id="toast-stack" class="toast-stack" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="../shared/icons.js"></script>
+  <script src="../shared/mock-data.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

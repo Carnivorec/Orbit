@@ -1,0 +1,799 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Orbit — orbit.carnivoretech.com</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="scroll-meter" aria-hidden="true"></div>
+
+  <!-- ======================================================================
+       VIEW 4: Neutral Passkey Lock Gate (Strictly Neutral Facade)
+       ====================================================================== -->
+  <section id="view-gate" class="gate-screen hidden" aria-label="身份验证">
+    <div class="gate-poster">
+      <div class="gate-poster-top">
+        <span class="mono">ACCESS GATE</span>
+        <span class="mono" id="gate-clock">2026-12-20 15:40:18</span>
+      </div>
+      <div class="gate-poster-hero">
+        <h1 id="heading-gate" class="gate-giant" tabindex="-1">ORBIT</h1>
+        <p class="gate-sub-domain">orbit.carnivoretech.com</p>
+      </div>
+      <div class="gate-grid-lines">
+        <div>AUTH: WEBAUTHN FIDO2</div>
+        <div>ZONE: ASIA/SHANGHAI</div>
+        <div>BUILD: 0.1.0-ALPHA</div>
+      </div>
+    </div>
+
+    <div class="gate-auth-pane">
+      <div class="gate-card">
+        <div class="gate-card-head">
+          <span class="section-kicker">IDENTITY VERIFICATION</span>
+          <h2>验证管理员身份</h2>
+          <p>请使用已绑定的通行密钥解锁当前控制台会话。</p>
+        </div>
+
+        <button type="button" id="btn-passkey-login" class="btn btn-primary btn-passkey-main">
+          <span>使用通行密钥登录</span>
+          <span data-icon="key" data-size="18"></span>
+        </button>
+
+        <div id="gate-status" class="gate-status-box hidden" role="status" aria-live="polite"></div>
+
+        <div>
+          <button type="button" id="btn-toggle-recovery" class="gate-recovery-toggle" aria-expanded="false" aria-controls="recovery-panel">
+            使用一次性恢复链接 / CLI 登录码
+          </button>
+        </div>
+
+        <form id="recovery-panel" class="gate-recovery-form hidden" novalidate>
+          <div class="field-group">
+            <label class="field-label" for="recovery-code-input">一次性恢复码或链接</label>
+            <input
+              id="recovery-code-input"
+              class="field-input mono"
+              type="text"
+              autocomplete="off"
+              placeholder="输入 CLI 生成的一次性登录码或恢复令牌"
+            />
+          </div>
+          <div style="display:flex; gap:8px; justify-content:flex-end;">
+            <button type="submit" class="btn btn-primary btn-sm">验证并登录</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================================================================
+       MAIN APPLICATION SHELL
+       ====================================================================== -->
+  <div id="app-shell" class="app-shell">
+    <!-- Dual-Track Masthead -->
+    <header class="app-masthead">
+      <!-- Track 1: System Telemetry & Global Browser Mutex Indicator -->
+      <div class="meta-rail">
+        <div class="meta-rail-left">
+          <span class="meta-domain" id="meta-domain">orbit.carnivoretech.com</span>
+          <span class="meta-sep meta-sep-clock">/</span>
+          <span class="meta-clock" id="meta-clock">2026-12-20 15:40:18 CST</span>
+          <span class="meta-sep meta-sep-mem">/</span>
+          <span class="meta-mem" id="meta-mem">MEM 1.92 / 3.89 GB · ORBIT 64 MB</span>
+        </div>
+        <div class="meta-rail-right">
+          <button type="button" id="btn-browser-lock" class="lock-indicator" aria-label="查看浏览器互斥队列状态">
+            <span class="lock-dot" aria-hidden="true"></span>
+            <span id="lock-label">LOCK 1/1</span>
+            <span id="lock-queue-badge" class="lock-queue-badge hidden">+1</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Track 2: Primary Masthead & Single-Rail Navigation -->
+      <div class="primary-bar">
+        <button type="button" class="brand-mark" data-nav="overview" aria-label="返回总览">
+          <span class="brand-emblem" data-icon="orbit" data-size="20"></span>
+          <span class="brand-wordmark">ORBIT</span>
+          <span class="brand-edition">SCHEDULER<br />CONSOLE</span>
+        </button>
+
+        <nav class="main-nav" aria-label="主导航">
+          <button type="button" class="nav-item" data-nav="overview" aria-current="page">
+            <span>总览</span>
+            <span class="nav-count" id="nav-count-jobs">09</span>
+          </button>
+          <button type="button" class="nav-item" data-nav="plugins">
+            <span>插件</span>
+            <span class="nav-count" id="nav-count-plugins">07</span>
+          </button>
+          <button type="button" class="nav-item" data-nav="settings">
+            <span>代理与通知</span>
+          </button>
+          <button type="button" class="nav-item nav-item-lock" data-nav="gate" title="锁定控制台">
+            <span data-icon="lock" data-size="15"></span>
+            <span>锁定</span>
+          </button>
+        </nav>
+      </div>
+    </header>
+
+    <!-- Dynamic View Stage -->
+    <main class="view-stage">
+      <!-- ==================================================================
+           VIEW 1: Overview — Asymmetric 32% / 68% Editorial Grid
+           ================================================================== -->
+      <section id="view-overview" class="view-panel" aria-labelledby="heading-overview">
+        <div class="overview-grid">
+          <!-- Left 32%: Core Poster Metrics & Pinned Alert Dispatch -->
+          <aside class="overview-index" aria-label="核心状态与待处理异常">
+            <div class="index-header entrance-item" style="--stagger:0">
+              <h1 id="heading-overview" class="view-title" tabindex="-1">任务调度总览</h1>
+              <span class="section-kicker" id="overview-index-date">2026-12-20</span>
+            </div>
+
+            <div class="kpi-grid entrance-item" style="--stagger:1" id="kpi-grid">
+              <!-- Rendered dynamically -->
+            </div>
+
+            <div class="dispatch-section entrance-item" style="--stagger:2">
+              <div class="dispatch-head">
+                <h2 class="dispatch-title">待处理异常</h2>
+                <span class="mono" style="font-size:11px;" id="dispatch-count">02 项</span>
+              </div>
+              <div id="dispatch-list" class="dispatch-list">
+                <!-- Rendered dynamically -->
+              </div>
+            </div>
+          </aside>
+
+          <!-- Right 68%: High-Density Task Instance Matrix -->
+          <section class="overview-matrix" aria-label="任务实例列表">
+            <div class="matrix-toolbar entrance-item" style="--stagger:1">
+              <div class="filter-strip" id="status-filter-strip" role="group" aria-label="按状态筛选">
+                <!-- Rendered dynamically -->
+              </div>
+              <div class="toolbar-controls">
+                <div class="search-wrap">
+                  <span data-icon="search" data-size="14"></span>
+                  <input
+                    id="job-search"
+                    class="field-input"
+                    type="search"
+                    placeholder="搜索实例、插件、代理..."
+                    aria-label="搜索任务实例"
+                  />
+                </div>
+                <select id="engine-filter" class="field-select engine-filter" aria-label="按运行方式筛选">
+                  <option value="all">全部方式</option>
+                  <option value="browser">浏览器任务</option>
+                  <option value="http">纯 HTTP</option>
+                </select>
+                <button type="button" id="btn-open-new-job" class="btn btn-primary btn-sm">
+                  <span data-icon="plus" data-size="14"></span>
+                  <span>新建实例</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="matrix-head-row" aria-hidden="true">
+              <span>NO.</span>
+              <span>任务实例 / 插件</span>
+              <span>状态 / 7日</span>
+              <span>调度 / 耗时</span>
+              <span>最近摘要 / 路由</span>
+              <span style="text-align:right;">控制</span>
+            </div>
+
+            <div id="job-matrix-list" class="matrix-list entrance-item" style="--stagger:2">
+              <!-- Rendered dynamically -->
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <!-- ==================================================================
+           VIEW 2: Plugin Code Workbench
+           ================================================================== -->
+      <section id="view-plugins" class="view-panel hidden" aria-labelledby="heading-plugins">
+        <div class="plugins-grid">
+          <aside class="plugin-sidebar" aria-label="插件模板列表">
+            <div class="plugin-sidebar-head">
+              <div>
+                <h1 id="heading-plugins" class="view-title" style="font-size:17px;" tabindex="-1">插件工作台</h1>
+              </div>
+              <button type="button" id="btn-open-new-plugin" class="btn btn-primary btn-sm">
+                <span data-icon="plus" data-size="13"></span>
+                <span>新建插件</span>
+              </button>
+            </div>
+            <div id="plugin-list" class="plugin-list">
+              <!-- Rendered dynamically -->
+            </div>
+          </aside>
+
+          <div class="plugin-workspace">
+            <div class="plugin-header">
+              <div class="plugin-meta-block">
+                <div class="plugin-title-row">
+                  <h2 id="active-plugin-name" class="view-title" style="font-size:20px;"></h2>
+                  <span id="active-plugin-ver" class="tag-chip"></span>
+                  <span id="active-plugin-engine" class="tag-chip"></span>
+                  <span id="active-plugin-updated" class="mono" style="font-size:11.5px;color:var(--ink-3);"></span>
+                </div>
+                <p id="active-plugin-desc" class="plugin-desc"></p>
+              </div>
+              <div class="plugin-actions-bar">
+                <button type="button" id="btn-plugin-validate" class="btn btn-primary btn-sm">
+                  <span data-icon="checkCircle" data-size="14"></span>
+                  <span>语法校验并热重载</span>
+                </button>
+                <button type="button" id="btn-plugin-dryrun" class="btn btn-sm">
+                  <span data-icon="play" data-size="13"></span>
+                  <span>试运行</span>
+                </button>
+                <button type="button" id="btn-plugin-delete" class="btn btn-danger-outline btn-sm">
+                  <span data-icon="trash" data-size="13"></span>
+                  <span>删除插件</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="file-tabs-bar">
+              <div id="plugin-file-tabs" class="file-tabs-list" role="tablist" aria-label="插件文件">
+                <!-- Rendered dynamically -->
+              </div>
+              <button type="button" id="btn-add-plugin-file" class="file-tab-add">+ 新建文件</button>
+            </div>
+
+            <div class="editor-shell">
+              <div id="editor-gutter" class="editor-gutter" aria-hidden="true"></div>
+              <textarea
+                id="plugin-code-editor"
+                class="code-textarea"
+                spellcheck="false"
+                aria-label="插件源码编辑器"
+              ></textarea>
+            </div>
+
+            <div class="plugin-console">
+              <div class="console-head">
+                <span id="plugin-console-title">校验与试运行输出</span>
+                <span id="plugin-console-status">就绪</span>
+              </div>
+              <pre id="plugin-console-body" class="console-body">选择左侧插件并编辑源码，点击「语法校验并热重载」即时检测语法并刷新版本。</pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================================================================
+           VIEW 3: Proxies, Notifications & Passkey Security
+           ================================================================== -->
+      <section id="view-settings" class="view-panel hidden" aria-labelledby="heading-settings">
+        <div class="settings-wrap">
+          <div class="settings-banner">
+            <div>
+              <span class="section-kicker">NETWORK / NOTIFY / SECURITY</span>
+              <h1 id="heading-settings" class="view-title" style="font-size:26px;margin-top:4px;" tabindex="-1">代理池、通知与安全</h1>
+            </div>
+            <div class="mono" style="font-size:12px;color:var(--ink-2);" id="settings-summary-line"></div>
+          </div>
+
+          <!-- Section 01: Named Proxy Pool -->
+          <section class="settings-section" aria-labelledby="sec-proxies-title">
+            <div class="settings-section-head">
+              <div class="settings-section-title">
+                <span class="section-num">01</span>
+                <h2 id="sec-proxies-title">命名代理池</h2>
+              </div>
+              <button type="button" id="btn-open-new-proxy" class="btn btn-primary btn-sm">
+                <span data-icon="plus" data-size="14"></span>
+                <span>新增代理</span>
+              </button>
+            </div>
+            <div id="proxy-grid" class="proxy-grid">
+              <!-- Rendered dynamically -->
+            </div>
+          </section>
+
+          <!-- Section 02: Notifications & Daily Digest -->
+          <section class="settings-section" aria-labelledby="sec-notify-title">
+            <div class="settings-section-head">
+              <div class="settings-section-title">
+                <span class="section-num">02</span>
+                <h2 id="sec-notify-title">通知渠道与每日汇总</h2>
+              </div>
+              <span class="mono" style="font-size:11.5px;color:var(--ink-3);">任务级策略可在总览实例详情中独立配置</span>
+            </div>
+
+            <div class="notify-grid">
+              <!-- Telegram Bot -->
+              <form id="form-telegram" class="settings-card">
+                <div class="settings-card-head">
+                  <h3>Telegram Bot</h3>
+                  <button type="button" id="tg-enabled-switch" class="mech-switch" role="switch" aria-checked="true" aria-label="启用 Telegram 通知"></button>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="tg-token">Bot Token（已脱敏）</label>
+                  <input id="tg-token" class="field-input mono" type="text" />
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="tg-chat-id">Chat ID</label>
+                  <input id="tg-chat-id" class="field-input mono" type="text" />
+                </div>
+                <label class="inline-check">
+                  <input id="tg-attach-shot" type="checkbox" />
+                  <span>任务失败时附带浏览器现场截图</span>
+                </label>
+                <div style="display:flex; gap:8px; margin-top:auto;">
+                  <button type="submit" class="btn btn-primary btn-sm">保存配置</button>
+                  <button type="button" id="btn-test-tg" class="btn btn-sm">
+                    <span data-icon="send" data-size="13"></span>
+                    <span>发送测试消息</span>
+                  </button>
+                </div>
+              </form>
+
+              <!-- Generic Webhook -->
+              <form id="form-webhook" class="settings-card">
+                <div class="settings-card-head">
+                  <h3>通用 Webhook</h3>
+                  <button type="button" id="wh-enabled-switch" class="mech-switch" role="switch" aria-checked="false" aria-label="启用通用 Webhook"></button>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="wh-method">请求方法</label>
+                  <select id="wh-method" class="field-select mono">
+                    <option value="POST">POST</option>
+                    <option value="PUT">PUT</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="wh-url">回调 URL</label>
+                  <input id="wh-url" class="field-input mono" type="url" placeholder="https://hooks.example.com/orbit" />
+                </div>
+                <div style="display:flex; gap:8px; margin-top:auto;">
+                  <button type="submit" class="btn btn-primary btn-sm">保存配置</button>
+                  <button type="button" id="btn-test-wh" class="btn btn-sm">
+                    <span data-icon="send" data-size="13"></span>
+                    <span>发送测试</span>
+                  </button>
+                </div>
+              </form>
+
+              <!-- Daily Digest -->
+              <form id="form-digest" class="settings-card">
+                <div class="settings-card-head">
+                  <h3>每日合并晨报</h3>
+                  <button type="button" id="dg-enabled-switch" class="mech-switch" role="switch" aria-checked="true" aria-label="启用每日合并晨报"></button>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="dg-time">每日汇总发送时间（CST）</label>
+                  <input id="dg-time" class="field-input mono" type="time" />
+                </div>
+                <label class="inline-check">
+                  <input id="dg-only-issues" type="checkbox" />
+                  <span>仅当存在失败或需介入任务时发送</span>
+                </label>
+                <div id="digest-preview" class="digest-preview"></div>
+                <div style="display:flex; gap:8px; margin-top:auto;">
+                  <button type="submit" class="btn btn-primary btn-sm">保存汇总设置</button>
+                </div>
+              </form>
+            </div>
+          </section>
+
+          <!-- Section 03: Passkey Management -->
+          <section class="settings-section" aria-labelledby="sec-passkey-title">
+            <div class="settings-section-head">
+              <div class="settings-section-title">
+                <span class="section-num">03</span>
+                <h2 id="sec-passkey-title">通行密钥（Passkey）管理</h2>
+              </div>
+              <button type="button" id="btn-gen-cli-enroll" class="btn btn-primary btn-sm">
+                <span data-icon="key" data-size="14"></span>
+                <span>生成 CLI 一次性绑定指令</span>
+              </button>
+            </div>
+
+            <div class="passkey-panel">
+              <div id="passkey-cli-box" class="passkey-cli-box hidden">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                  <span class="mono" style="font-size:11px;letter-spacing:0.06em;">CLI 一次性绑定指令（5 分钟内有效）</span>
+                  <span class="mono" style="font-size:11px;color:#ffd180;" id="cli-expire-hint">单次使用后即刻失效</span>
+                </div>
+                <div class="cli-cmd-row">
+                  <code id="cli-enroll-cmd" class="cli-code"></code>
+                  <div style="display:flex;gap:8px;">
+                    <button type="button" id="btn-copy-cli-cmd" class="btn btn-sm">
+                      <span data-icon="copy" data-size="13"></span>
+                      <span>复制指令</span>
+                    </button>
+                    <button type="button" id="btn-simulate-enroll" class="btn btn-danger btn-sm">完成新密钥绑定</button>
+                  </div>
+                </div>
+              </div>
+
+              <div id="passkey-list" class="passkey-list">
+                <!-- Rendered dynamically -->
+              </div>
+            </div>
+          </section>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ======================================================================
+       NATIVE <dialog> OVERLAYS (closedby="any" + Top-Layer Transitions)
+       ====================================================================== -->
+
+  <!-- 1. Right Side Task Instance Detail Drawer -->
+  <dialog id="drawerDialog" class="drawer-dialog" closedby="any" aria-labelledby="drawer-title">
+    <div class="dialog-header">
+      <div class="dialog-title-wrap">
+        <span class="section-kicker" id="drawer-kicker">INSTANCE #01</span>
+        <h2 id="drawer-title" class="dialog-title">实例详情</h2>
+      </div>
+      <button type="button" class="btn btn-icon" data-close-dialog="drawerDialog" aria-label="关闭抽屉">
+        <span data-icon="close" data-size="16"></span>
+      </button>
+    </div>
+    <div id="drawer-body" class="dialog-body"></div>
+    <div id="drawer-footer" class="dialog-footer"></div>
+  </dialog>
+
+  <!-- 2. Session Rescue Modal (QR / 2FA / Cookie) -->
+  <dialog id="rescueDialog" closedby="any" aria-labelledby="rescue-title">
+    <div class="dialog-header">
+      <div class="dialog-title-wrap">
+        <span class="section-kicker">SESSION RECOVERY</span>
+        <h2 id="rescue-title" class="dialog-title">会话急救</h2>
+      </div>
+      <button type="button" class="btn btn-icon" data-close-dialog="rescueDialog" aria-label="关闭窗口">
+        <span data-icon="close" data-size="16"></span>
+      </button>
+    </div>
+
+    <div class="rescue-tabs" role="tablist" aria-label="会话恢复方式">
+      <button type="button" class="rescue-tab" role="tab" id="tab-qr" aria-selected="true" aria-controls="panel-qr" data-rescue-tab="qr">
+        <span data-icon="qr" data-size="15"></span>
+        <span>扫码登录</span>
+      </button>
+      <button type="button" class="rescue-tab" role="tab" id="tab-2fa" aria-selected="false" aria-controls="panel-2fa" data-rescue-tab="2fa">
+        <span data-icon="shield" data-size="15"></span>
+        <span>短信 / 2FA</span>
+      </button>
+      <button type="button" class="rescue-tab" role="tab" id="tab-cookie" aria-selected="false" aria-controls="panel-cookie" data-rescue-tab="cookie">
+        <span data-icon="code" data-size="15"></span>
+        <span>粘贴 Cookie</span>
+      </button>
+    </div>
+
+    <div class="dialog-body">
+      <div id="rescue-job-banner" class="mono" style="font-size:12px;padding:9px 12px;border:var(--rule-thin);background:var(--paper-bright);"></div>
+
+      <!-- Tab 1: QR Login -->
+      <div id="panel-qr" role="tabpanel" aria-labelledby="tab-qr">
+        <div class="qr-layout">
+          <div>
+            <div class="qr-frame" id="rescue-qr-frame"></div>
+            <div class="qr-caption" id="rescue-qr-caption">槽位: tv · 有效 120s</div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:12px;">
+            <div>
+              <span class="field-label">选择终端登录槽位</span>
+              <div class="slot-radio-list" id="qr-slot-list">
+                <label class="slot-option">
+                  <span><input type="radio" name="qr-slot" value="tv" checked /> tv（独立电视端 · 推荐防互踢）</span>
+                  <span class="mono" style="font-size:11px;">I1</span>
+                </label>
+                <label class="slot-option">
+                  <span><input type="radio" name="qr-slot" value="wechatmini" /> wechatmini（微信小程序槽位）</span>
+                  <span class="mono" style="font-size:11px;">W2</span>
+                </label>
+                <label class="slot-option">
+                  <span><input type="radio" name="qr-slot" value="alipaymini" /> alipaymini（支付宝小程序槽位）</span>
+                  <span class="mono" style="font-size:11px;">A3</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="qr-steps" id="qr-steps">
+              <div class="qr-step is-current" data-step="0">1. 等待扫码</div>
+              <div class="qr-step" data-step="1">2. 已扫码确认</div>
+              <div class="qr-step" data-step="2">3. 会话恢复</div>
+            </div>
+
+            <div style="display:flex;flex-wrap:wrap;gap:8px;">
+              <button type="button" id="btn-sim-qr-confirm" class="btn btn-danger">
+                <span data-icon="check" data-size="14"></span>
+                <span>模拟扫码确认</span>
+              </button>
+              <button type="button" id="btn-refresh-qr" class="btn">
+                <span data-icon="refresh" data-size="14"></span>
+                <span>刷新二维码</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 2: SMS / 2FA -->
+      <form id="panel-2fa" class="hidden" role="tabpanel" aria-labelledby="tab-2fa" novalidate>
+        <div style="display:flex;flex-direction:column;gap:14px;">
+          <div class="field-group">
+            <label class="field-label" for="otp-type">验证类型</label>
+            <select id="otp-type" class="field-select">
+              <option value="totp">TOTP 动态口令（6 位）</option>
+              <option value="sms">短信安全验证码（6 位）</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="otp-code-input">6 位数字验证码</label>
+            <input
+              id="otp-code-input"
+              class="field-input otp-input"
+              type="text"
+              inputmode="numeric"
+              maxlength="6"
+              placeholder="000000"
+              autocomplete="one-time-code"
+            />
+          </div>
+          <div id="otp-error" class="mono hidden" style="color:var(--vermilion);font-size:12px;"></div>
+          <div style="display:flex;justify-content:flex-end;">
+            <button type="submit" class="btn btn-primary">验证并恢复会话</button>
+          </div>
+        </div>
+      </form>
+
+      <!-- Tab 3: Paste Cookie -->
+      <form id="panel-cookie" class="hidden" role="tabpanel" aria-labelledby="tab-cookie" novalidate>
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          <div class="field-group">
+            <label class="field-label" for="cookie-textarea">粘贴完整 Cookie 字符串</label>
+            <textarea
+              id="cookie-textarea"
+              class="field-textarea mono"
+              placeholder="UID=381920_A1_1766; CID=9f8a21c4e1b0; SEID=7b2e19c804d2..."
+            ></textarea>
+          </div>
+          <div id="cookie-error" class="mono hidden" style="color:var(--vermilion);font-size:12px;"></div>
+          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;">
+            <button type="button" id="btn-fill-cookie-sample" class="btn btn-sm">填入标准格式凭证</button>
+            <button type="submit" class="btn btn-primary">校验并保存 Cookie</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- 3. Failure / Verification Screenshot Lightbox -->
+  <dialog id="lightboxDialog" class="lightbox-dialog" closedby="any" aria-labelledby="lightbox-title">
+    <div class="lightbox-header">
+      <div>
+        <div class="mono" style="font-size:11px;color:#b8b2a6;" id="lightbox-sub">CAPTURE</div>
+        <h2 id="lightbox-title" class="dialog-title" style="color:var(--paper);">现场截图</h2>
+      </div>
+      <button type="button" class="btn btn-sm" data-close-dialog="lightboxDialog" aria-label="关闭截图预览">
+        <span data-icon="close" data-size="14"></span>
+        <span>关闭</span>
+      </button>
+    </div>
+    <div class="lightbox-body">
+      <img id="lightbox-img" src="" alt="任务执行现场截图" />
+    </div>
+  </dialog>
+
+  <!-- 4. Browser Mutex Queue Monitor -->
+  <dialog id="queueDialog" closedby="any" aria-labelledby="queue-title">
+    <div class="dialog-header">
+      <div class="dialog-title-wrap">
+        <span class="section-kicker">BROWSER CONCURRENCY = 1</span>
+        <h2 id="queue-title" class="dialog-title">浏览器互斥队列</h2>
+      </div>
+      <button type="button" class="btn btn-icon" data-close-dialog="queueDialog" aria-label="关闭窗口">
+        <span data-icon="close" data-size="16"></span>
+      </button>
+    </div>
+    <div id="queue-dialog-body" class="dialog-body"></div>
+    <div class="dialog-footer">
+      <button type="button" class="btn btn-sm" data-close-dialog="queueDialog">关闭</button>
+    </div>
+  </dialog>
+
+  <!-- 5. New Job Instance Modal -->
+  <dialog id="newJobDialog" closedby="any" aria-labelledby="new-job-title">
+    <div class="dialog-header">
+      <div class="dialog-title-wrap">
+        <span class="section-kicker">CREATE INSTANCE</span>
+        <h2 id="new-job-title" class="dialog-title">新建任务实例</h2>
+      </div>
+      <button type="button" class="btn btn-icon" data-close-dialog="newJobDialog" aria-label="关闭窗口">
+        <span data-icon="close" data-size="16"></span>
+      </button>
+    </div>
+    <form id="form-new-job" class="dialog-body">
+      <div class="field-group">
+        <label class="field-label" for="nj-plugin">所属插件模板</label>
+        <select id="nj-plugin" class="field-select" required></select>
+      </div>
+      <div class="field-group">
+        <label class="field-label" for="nj-name">实例名称（同一插件可建多个账号实例）</label>
+        <input id="nj-name" class="field-input" type="text" required placeholder="例如：点115 · 三号" />
+      </div>
+      <div class="drawer-form-grid">
+        <div class="field-group">
+          <label class="field-label" for="nj-cron">Cron 表达式</label>
+          <input id="nj-cron" class="field-input mono" type="text" required value="30 7 * * *" />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="nj-delay">随机抖动延迟（秒）</label>
+          <input id="nj-delay" class="field-input mono" type="number" min="0" max="3600" value="300" />
+        </div>
+      </div>
+      <div class="drawer-form-grid">
+        <div class="field-group">
+          <label class="field-label" for="nj-proxy">绑定出口代理</label>
+          <select id="nj-proxy" class="field-select"></select>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="nj-notify">通知策略</label>
+          <select id="nj-notify" class="field-select">
+            <option value="on_fail">仅失败或需介入</option>
+            <option value="on_success">仅成功</option>
+            <option value="always">成功与失败都推</option>
+            <option value="silent">静默</option>
+          </select>
+        </div>
+      </div>
+      <div class="dialog-footer" style="margin:0 -20px -20px;">
+        <button type="button" class="btn btn-sm" data-close-dialog="newJobDialog">取消</button>
+        <button type="submit" class="btn btn-primary btn-sm">创建并启用</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 6. New Plugin Wizard Modal -->
+  <dialog id="newPluginDialog" closedby="any" aria-labelledby="new-plugin-title">
+    <div class="dialog-header">
+      <div class="dialog-title-wrap">
+        <span class="section-kicker">PLUGIN SCAFFOLD</span>
+        <h2 id="new-plugin-title" class="dialog-title">新建插件模板</h2>
+      </div>
+      <button type="button" class="btn btn-icon" data-close-dialog="newPluginDialog" aria-label="关闭窗口">
+        <span data-icon="close" data-size="16"></span>
+      </button>
+    </div>
+    <form id="form-new-plugin" class="dialog-body">
+      <div class="drawer-form-grid">
+        <div class="field-group">
+          <label class="field-label" for="np-id">插件 ID（小写字母与下划线）</label>
+          <input id="np-id" class="field-input mono" type="text" required pattern="[a-z0-9_]+" placeholder="v2ex_daily" />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="np-name">插件显示名称</label>
+          <input id="np-name" class="field-input" type="text" required placeholder="V2EX 每日领取" />
+        </div>
+      </div>
+      <div class="drawer-form-grid">
+        <div class="field-group">
+          <label class="field-label" for="np-engine">默认运行引擎</label>
+          <select id="np-engine" class="field-select">
+            <option value="http">纯 HTTP（免浏览器排队）</option>
+            <option value="camoufox">Camoufox（防检测浏览器）</option>
+            <option value="chromium">Chromium（标准浏览器）</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="np-cron">默认 Cron</label>
+          <input id="np-cron" class="field-input mono" type="text" required value="20 7 * * *" />
+        </div>
+      </div>
+      <div class="field-group">
+        <label class="field-label" for="np-desc">功能说明</label>
+        <input id="np-desc" class="field-input" type="text" placeholder="简述该插件的执行目标与认证方式" />
+      </div>
+      <div class="dialog-footer" style="margin:0 -20px -20px;">
+        <button type="button" class="btn btn-sm" data-close-dialog="newPluginDialog">取消</button>
+        <button type="submit" class="btn btn-primary btn-sm">生成骨架并打开</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 7. Add File to Plugin Modal -->
+  <dialog id="newFileDialog" closedby="any" aria-labelledby="new-file-title">
+    <div class="dialog-header">
+      <div class="dialog-title-wrap">
+        <span class="section-kicker">PLUGIN MODULE</span>
+        <h2 id="new-file-title" class="dialog-title">新建插件文件</h2>
+      </div>
+      <button type="button" class="btn btn-icon" data-close-dialog="newFileDialog" aria-label="关闭窗口">
+        <span data-icon="close" data-size="16"></span>
+      </button>
+    </div>
+    <form id="form-new-file" class="dialog-body">
+      <div class="field-group">
+        <label class="field-label" for="nf-name">文件名（支持 .py / .json）</label>
+        <input id="nf-name" class="field-input mono" type="text" required placeholder="helpers.py" />
+      </div>
+      <div class="dialog-footer" style="margin:0 -20px -20px;">
+        <button type="button" class="btn btn-sm" data-close-dialog="newFileDialog">取消</button>
+        <button type="submit" class="btn btn-primary btn-sm">创建文件</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 8. Add / Edit Proxy Modal -->
+  <dialog id="proxyDialog" closedby="any" aria-labelledby="proxy-dialog-title">
+    <div class="dialog-header">
+      <div class="dialog-title-wrap">
+        <span class="section-kicker">PROXY ENDPOINT</span>
+        <h2 id="proxy-dialog-title" class="dialog-title">新增命名代理</h2>
+      </div>
+      <button type="button" class="btn btn-icon" data-close-dialog="proxyDialog" aria-label="关闭窗口">
+        <span data-icon="close" data-size="16"></span>
+      </button>
+    </div>
+    <form id="form-proxy" class="dialog-body">
+      <input type="hidden" id="px-edit-id" value="" />
+      <div class="field-group">
+        <label class="field-label" for="px-name">代理名称</label>
+        <input id="px-name" class="field-input" type="text" required placeholder="例如：新加坡中转节点" />
+      </div>
+      <div class="drawer-form-grid">
+        <div class="field-group">
+          <label class="field-label" for="px-protocol">协议类型</label>
+          <select id="px-protocol" class="field-select mono">
+            <option value="http">HTTP</option>
+            <option value="socks5">SOCKS5</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="px-url">代理地址</label>
+          <input id="px-url" class="field-input mono" type="text" required placeholder="socks5://127.0.0.1:10808" />
+        </div>
+      </div>
+      <label class="inline-check">
+        <input id="px-default" type="checkbox" />
+        <span>设为全局默认出口代理</span>
+      </label>
+      <div class="dialog-footer" style="margin:0 -20px -20px;">
+        <button type="button" class="btn btn-sm" data-close-dialog="proxyDialog">取消</button>
+        <button type="submit" class="btn btn-primary btn-sm">保存代理</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 9. Universal Confirmation Modal -->
+  <dialog id="confirmDialog" closedby="any" aria-labelledby="confirm-title">
+    <div class="dialog-header">
+      <div class="dialog-title-wrap">
+        <span class="section-kicker" style="color:var(--vermilion);">CONFIRM ACTION</span>
+        <h2 id="confirm-title" class="dialog-title">确认操作</h2>
+      </div>
+      <button type="button" class="btn btn-icon" data-close-dialog="confirmDialog" aria-label="关闭确认窗口">
+        <span data-icon="close" data-size="16"></span>
+      </button>
+    </div>
+    <div class="dialog-body">
+      <p id="confirm-message" style="margin:0;line-height:1.6;"></p>
+    </div>
+    <div class="dialog-footer">
+      <button type="button" class="btn btn-sm" data-close-dialog="confirmDialog">取消</button>
+      <button type="button" id="btn-confirm-ok" class="btn btn-danger btn-sm">确认执行</button>
+    </div>
+  </dialog>
+
+  <!-- Toast Stack -->
+  <div id="toast-stack" class="toast-stack" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="../shared/mock-data.js"></script>
+  <script src="../shared/icons.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

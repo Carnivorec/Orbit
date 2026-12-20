@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <title>Orbit — 自动化调度控制台</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- 中性 Passkey 登录页（对外零业务信息泄露） -->
+  <main id="lock-screen" class="lock-screen hidden" aria-label="身份验证">
+    <section class="lock-card">
+      <div class="lock-emblem" id="lock-emblem"></div>
+      <h1 class="lock-title">ORBIT</h1>
+      <p class="lock-domain" id="lock-domain">orbit.carnivoretech.com</p>
+      <button type="button" id="btn-passkey-login" class="btn btn-primary lock-primary-btn">
+        <span id="ico-lock-key"></span>
+        <span>使用通行密钥登录</span>
+      </button>
+      <p id="lock-status" class="lock-status" role="status" aria-live="polite"></p>
+      <div class="lock-divider"></div>
+      <button type="button" id="btn-toggle-recovery" class="btn btn-ghost btn-sm">
+        使用一次性恢复链接 / CLI 登录码
+      </button>
+      <form id="recovery-form" class="recovery-panel hidden">
+        <label for="recovery-input">输入服务器 CLI 生成的一次性登录码</label>
+        <div class="recovery-row">
+          <input id="recovery-input" class="input mono" type="text" placeholder="例如 ORB-8F2K-91QM" autocomplete="one-time-code" />
+          <button type="submit" class="btn btn-primary btn-sm">验证</button>
+        </div>
+      </form>
+    </section>
+  </main>
+
+  <!-- 主控制台 -->
+  <div id="app-shell" class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" id="brand-mark"></div>
+        <span class="brand-name">ORBIT</span>
+        <span class="brand-host" id="brand-host">orbit.carnivoretech.com</span>
+      </div>
+
+      <nav class="main-nav" aria-label="主导航">
+        <button type="button" class="nav-btn" data-view="mission" aria-current="page">
+          <span class="nav-ico" data-icon="orbit"></span>
+          <span>轨道总览</span>
+        </button>
+        <button type="button" class="nav-btn" data-view="plugins">
+          <span class="nav-ico" data-icon="code"></span>
+          <span>插件工作台</span>
+        </button>
+        <button type="button" class="nav-btn" data-view="settings">
+          <span class="nav-ico" data-icon="sliders"></span>
+          <span>代理与通知</span>
+        </button>
+      </nav>
+
+      <div class="topbar-right">
+        <div id="queue-pill" class="queue-pill" title="全局浏览器互斥队列（并发上限 = 1，防止内存溢出）">
+          <span class="pulse-dot"></span>
+          <span class="queue-label-text">浏览器槽</span>
+          <span id="queue-pill-val" class="mono">1/1</span>
+        </div>
+        <button type="button" id="btn-lock-console" class="btn btn-sm" title="锁定控制台并预览中性通行密钥登录页">
+          <span class="nav-ico" data-icon="lock"></span>
+          <span>锁定</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- 视图 1：轨道总览与实例管理 -->
+      <section id="view-mission" class="view-section" tabindex="-1">
+        <div id="telemetry-strip" class="telemetry-strip"></div>
+
+        <div class="mission-grid">
+          <!-- 左：24h 径向发射轨道仪 -->
+          <section class="panel" aria-label="24小时轨道排程">
+            <div class="panel-head">
+              <h2 class="panel-title">
+                <span class="nav-ico" data-icon="clock"></span>
+                <span>24 小时发射轨道</span>
+              </h2>
+              <button type="button" id="btn-toggle-sweep" class="btn btn-sm btn-ghost">暂停扫描</button>
+            </div>
+            <div class="radar-wrap">
+              <svg id="orbit-svg" class="orbit-svg" viewBox="0 0 400 400" role="img" aria-label="任务24小时轨道分布图"></svg>
+              <div class="orbit-legend">
+                <div class="legend-item"><span class="legend-dot" style="background:var(--status-ok)"></span><span>执行正常</span></div>
+                <div class="legend-item"><span class="legend-dot" style="background:var(--status-running)"></span><span>运行中（占槽）</span></div>
+                <div class="legend-item"><span class="legend-dot" style="background:var(--status-warn)"></span><span>待人工介入</span></div>
+                <div class="legend-item"><span class="legend-dot" style="background:var(--status-fail)"></span><span>执行失败</span></div>
+              </div>
+              <div id="queue-detail-box" class="queue-detail-box"></div>
+            </div>
+          </section>
+
+          <!-- 右：任务实例列表 + 选中实例遥测检查器 -->
+          <div>
+            <section class="panel" aria-label="任务实例清单">
+              <div class="jobs-toolbar">
+                <div class="filter-pills" id="filter-pills" role="group" aria-label="状态筛选"></div>
+                <div class="toolbar-right">
+                  <div class="search-box">
+                    <span class="nav-ico" data-icon="search"></span>
+                    <input id="job-search" class="input" type="search" placeholder="搜索实例或插件..." aria-label="搜索任务实例" />
+                  </div>
+                  <button type="button" id="btn-new-job" class="btn btn-primary btn-sm">
+                    <span class="nav-ico" data-icon="plus"></span>
+                    <span>新建实例</span>
+                  </button>
+                </div>
+              </div>
+              <div id="jobs-list" class="jobs-list"></div>
+            </section>
+
+            <section id="inspector-panel" class="panel inspector-panel" aria-label="选中实例遥测详情"></section>
+          </div>
+        </div>
+      </section>
+
+      <!-- 视图 2：插件代码工作台 -->
+      <section id="view-plugins" class="view-section hidden" tabindex="-1">
+        <div class="plugins-layout">
+          <aside class="panel">
+            <div class="panel-head">
+              <h2 class="panel-title">
+                <span class="nav-ico" data-icon="layers"></span>
+                <span>插件模板 (<span id="plugin-count">0</span>)</span>
+              </h2>
+              <button type="button" id="btn-new-plugin" class="btn btn-primary btn-sm">
+                <span class="nav-ico" data-icon="plus"></span>
+                <span>新建</span>
+              </button>
+            </div>
+            <div id="plugin-sidebar-list" class="plugin-sidebar-list"></div>
+          </aside>
+
+          <section class="panel editor-shell">
+            <div class="panel-head">
+              <div>
+                <h2 class="panel-title" id="editor-plugin-title">选择插件</h2>
+                <div id="editor-plugin-meta" style="font-size:12px;color:var(--text-secondary);margin-top:3px"></div>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button type="button" id="btn-validate-plugin" class="btn btn-primary btn-sm">
+                  <span class="nav-ico" data-icon="check"></span>
+                  <span>校验并热重载</span>
+                </button>
+                <button type="button" id="btn-dryrun-plugin" class="btn btn-sm">
+                  <span class="nav-ico" data-icon="play"></span>
+                  <span>试运行</span>
+                </button>
+                <button type="button" id="btn-delete-plugin" class="btn btn-danger btn-sm">
+                  <span class="nav-ico" data-icon="trash"></span>
+                  <span>删除</span>
+                </button>
+              </div>
+            </div>
+            <div id="file-tabs" class="file-tabs"></div>
+            <textarea id="code-editor" class="code-editor" spellcheck="false" aria-label="插件源代码编辑区"></textarea>
+            <div id="editor-console" class="editor-console">就绪：支持保存前语法校验与热加载，异常不会影响主控服务。</div>
+          </section>
+        </div>
+      </section>
+
+      <!-- 视图 3：代理池、通知与安全 -->
+      <section id="view-settings" class="view-section hidden" tabindex="-1">
+        <div class="settings-grid">
+          <!-- 左：命名代理池 -->
+          <section class="panel">
+            <div class="panel-head">
+              <h2 class="panel-title">
+                <span class="nav-ico" data-icon="globe"></span>
+                <span>命名代理池</span>
+              </h2>
+              <button type="button" id="btn-new-proxy" class="btn btn-primary btn-sm">
+                <span class="nav-ico" data-icon="plus"></span>
+                <span>添加代理</span>
+              </button>
+            </div>
+            <div id="proxy-list"></div>
+          </section>
+
+          <!-- 右：通知中心 + 通行密钥 -->
+          <div style="display:flex;flex-direction:column;gap:18px">
+            <section class="panel">
+              <div class="panel-head">
+                <h2 class="panel-title">
+                  <span class="nav-ico" data-icon="bell"></span>
+                  <span>通知中心</span>
+                </h2>
+                <button type="button" id="btn-test-tg" class="btn btn-sm">
+                  <span class="nav-ico" data-icon="send"></span>
+                  <span>发送测试消息</span>
+                </button>
+              </div>
+              <div id="notify-settings" style="padding:16px;display:flex;flex-direction:column;gap:14px"></div>
+            </section>
+
+            <section class="panel">
+              <div class="panel-head">
+                <h2 class="panel-title">
+                  <span class="nav-ico" data-icon="shield"></span>
+                  <span>通行密钥与恢复</span>
+                </h2>
+                <button type="button" id="btn-gen-cli" class="btn btn-sm">
+                  <span class="nav-ico" data-icon="terminal"></span>
+                  <span>生成 CLI 绑定命令</span>
+                </button>
+              </div>
+              <div id="passkey-settings" style="padding:16px;display:flex;flex-direction:column;gap:12px"></div>
+            </section>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 原生模态框 1：会话急救（扫码 / 2FA / Cookie） -->
+  <dialog id="rescue-dialog" closedby="any" aria-labelledby="rescue-title">
+    <div class="dialog-head">
+      <h1 id="rescue-title">会话急救</h1>
+      <button type="button" class="btn btn-ghost btn-icon" data-close-dialog="rescue-dialog" aria-label="关闭"></button>
+    </div>
+    <div class="dialog-body" id="rescue-body"></div>
+  </dialog>
+
+  <!-- 原生模态框 2：截图灯箱 -->
+  <dialog id="shot-dialog" class="dialog-wide" closedby="any" aria-labelledby="shot-title">
+    <div class="dialog-head">
+      <h1 id="shot-title">执行现场截图</h1>
+      <button type="button" class="btn btn-ghost btn-icon" data-close-dialog="shot-dialog" aria-label="关闭"></button>
+    </div>
+    <div class="dialog-body" id="shot-body"></div>
+  </dialog>
+
+  <!-- 原生模态框 3：新建实例 / 代理 / 插件 / 二次确认通用表单 -->
+  <dialog id="form-dialog" closedby="any" aria-labelledby="form-title">
+    <div class="dialog-head">
+      <h1 id="form-title">操作</h1>
+      <button type="button" class="btn btn-ghost btn-icon" data-close-dialog="form-dialog" aria-label="关闭"></button>
+    </div>
+    <div class="dialog-body" id="form-body"></div>
+  </dialog>
+
+  <div id="toast-shelf" class="toast-shelf" aria-live="polite"></div>
+
+  <script src="../shared/mock-data.js"></script>
+  <script src="../shared/icons.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

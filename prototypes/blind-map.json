@@ -1,0 +1,85 @@
+{
+  "entries": [
+    {
+      "id": "01",
+      "dir": "scheme-01",
+      "codename": "轨道遥测仪",
+      "tagline": "24 小时径向发射轨道环 · 深空遥测主控台",
+      "author": "Antigravity (Gemini)",
+      "paradigm": "径向轨道时间轴 + 浮动遥测抽屉",
+      "tone": "深空曜石暗黑"
+    },
+    {
+      "id": "02",
+      "dir": "scheme-02",
+      "codename": "精密指令流",
+      "tagline": "Cmd+K 命令中枢 · 低噪点精密分屏工作台",
+      "author": "Claude (Opus)",
+      "paradigm": "键盘优先命令流 + 双栏实时细节面板",
+      "tone": "石墨微光暗黑"
+    },
+    {
+      "id": "03",
+      "dir": "scheme-03",
+      "codename": "单色热力矩阵",
+      "tagline": "7 日连续打卡热力方阵 · 极客单色高对比",
+      "author": "Codex (GPT-6.3-Astra)",
+      "paradigm": "多日热力矩阵总览 + 分栏代码/日志对屏",
+      "tone": "纯黑白可切换"
+    },
+    {
+      "id": "04",
+      "dir": "scheme-04",
+      "codename": "流体光学玻璃",
+      "tagline": "折射毛玻璃层叠 · 灵动岛浏览器状态栏与悬浮 Dock",
+      "author": "Antigravity (Gemini)",
+      "paradigm": "空间玻璃层级 + 灵动岛互斥槽 + 底部悬浮 Dock",
+      "tone": "极光深浅可切玻璃"
+    },
+    {
+      "id": "05",
+      "dir": "scheme-05",
+      "codename": "实体硬件合成器",
+      "tagline": "机械拨动开关与 LED 点阵 · 精密桌面工业控制台",
+      "author": "Claude (Opus)",
+      "paradigm": "拟物机架面板 + 实体开关反馈 + 指示灯阵",
+      "tone": "暖工业铝灰 + 信号橙"
+    },
+    {
+      "id": "06",
+      "dir": "scheme-06",
+      "codename": "现代指挥舱终端",
+      "tagline": "块状高清流式终端 · 琥珀金与信号青双色工作区",
+      "author": "Codex (GPT-6.3-Astra)",
+      "paradigm": "块状交互终端 + 快捷键驱动 + 实时日志流",
+      "tone": "现代 CRT 暗黑指挥舱"
+    },
+    {
+      "id": "07",
+      "dir": "scheme-07",
+      "codename": "瑞士国际主义海报",
+      "tagline": "粗黑网格骨架 · 超大数字指标与高对比朱红强调",
+      "author": "Antigravity (Gemini)",
+      "paradigm": "不对称编辑网格 + 强排版层级 + 折叠抽屉",
+      "tone": "暖纸白 / 墨黑高对比"
+    },
+    {
+      "id": "08",
+      "dir": "scheme-08",
+      "codename": "工程蓝图拓扑流",
+      "tagline": "可交互架构拓扑连线画布 · 点击节点直接管控",
+      "author": "Claude (Opus)",
+      "paradigm": "实时数据流拓扑图（代理→队列→插件→实例→通知）",
+      "tone": "深海工程蓝图网格"
+    },
+    {
+      "id": "09",
+      "dir": "scheme-09",
+      "codename": "北欧陶瓷 Bento",
+      "tagline": "柔和奶油雾白大圆角拼图 · 舒缓晨报级视觉呼吸感",
+      "author": "Codex (GPT-6.3-Astra)",
+      "paradigm": "模块化 Bento 卡片矩阵 + 抽屉式轻量操作",
+      "tone": "温暖北欧浅色系"
+    }
+  ]
+}
