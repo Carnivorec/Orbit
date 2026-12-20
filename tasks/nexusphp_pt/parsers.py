@@ -83,6 +83,7 @@ class _U2ShowupFormParser(HTMLParser):
         super().__init__()
         self.in_form = False
         self.action = ""
+        self.captcha_img_src = ""
         self.hidden: dict[str, str] = {}
         self.captchas: list[tuple[str, str]] = []
 
@@ -92,6 +93,10 @@ class _U2ShowupFormParser(HTMLParser):
         if t == "form" and not self.action and "action=show" in amap.get("action", "").lower():
             self.in_form = True
             self.action = amap.get("action", "")
+        elif self.in_form and t == "img" and not self.captcha_img_src:
+            src = amap.get("src", "").strip()
+            if src:
+                self.captcha_img_src = src
         elif self.in_form and t == "input":
             itype = amap.get("type", "").lower()
             name = amap.get("name", "")
@@ -106,10 +111,10 @@ class _U2ShowupFormParser(HTMLParser):
             self.in_form = False
 
 
-def parse_u2_showup_form(html_doc: str) -> tuple[str, dict[str, str], list[tuple[str, str]]]:
+def parse_u2_showup_form(html_doc: str) -> tuple[str, dict[str, str], list[tuple[str, str]], str]:
     p = _U2ShowupFormParser()
     p.feed(html_doc)
-    return p.action, p.hidden, p.captchas
+    return p.action, p.hidden, p.captchas, p.captcha_img_src
 
 
 def parse_u2_showup_result(html_doc: str, *, already: bool = False) -> str:

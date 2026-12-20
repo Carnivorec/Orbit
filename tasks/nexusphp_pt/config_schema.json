@@ -16,6 +16,10 @@
     { "key": "username", "label": "用户名", "type": "secret", "required": false },
     { "key": "password", "label": "密码", "type": "secret", "required": false },
     { "key": "totp_secret", "label": "二步验证密钥（可选）", "type": "secret", "required": false },
-    { "key": "cookie", "label": "会话 Cookie（会话/U2/保号模式用）", "type": "secret", "required": false }
+    { "key": "cookie", "label": "会话 Cookie（会话/U2/保号模式用）", "type": "secret", "required": false },
+    { "key": "showup_message", "label": "U2 签到留言（≥5 字，留空则随机自然短语）", "type": "text", "required": false, "placeholder": "一切随缘~" },
+    { "key": "vision_api_base", "label": "U2 识图接口地址（OpenAI 兼容，留空默认官方）", "type": "url", "required": false, "placeholder": "https://api.openai.com/v1" },
+    { "key": "vision_model", "label": "U2 识图模型（留空默认 gpt-4.1-mini）", "type": "text", "required": false, "placeholder": "gpt-4.1-mini" },
+    { "key": "vision_api_key", "label": "U2 识图 API Key（留空走默认随机保号）", "type": "secret", "required": false }
   ]
 }

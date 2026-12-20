@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import base64
 import random
+import re
 import time
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
+import httpx
 from parsers import (
     discover_attendance_url,
     parse_gazelle_stats,
@@ -20,14 +23,22 @@ from orbit_sdk import TaskContext, TaskResult
 META = {
     "id": "nexusphp_pt",
     "name": "NexusPHP 通用 PT 保号签到",
-    "version": "2.1.0",
-    "description": "统一支持账密自动登录（AGSV / M-Team）、会话签到遇盾自动切 Camoufox（不可躺 / PTTime / KamePT）、U2 问答签到与 Gazelle 保号（JPopsuki）。",
+    "version": "2.2.0",
+    "description": "统一支持账密自动登录（AGSV / M-Team）、会话签到遇盾自动切 Camoufox（不可躺 / PTTime / KamePT）、U2 问答签到（可选视觉模型识图）与 Gazelle 保号（JPopsuki）。",
     "needs_browser": True,
     "default_engine": "camoufox",
     "default_cron": "25 6 * * *",
     "interactive_auth": ["cookie"],
     "extra_deps": [],
 }
+
+_U2_DEFAULT_MESSAGES = (
+    "一切随缘~",
+    "日常冒泡签到~",
+    "今天也来逛逛~",
+    "路过打卡签到~",
+    "每日签到报道~",
+)
 
 _LOGIN_ERROR_HINTS = (
     "密码错误",
@@ -226,6 +237,115 @@ def _run_keepalive(ctx: TaskContext, site_url: str) -> TaskResult:
         )
 
 
+def _highlight_u2_marker(image: bytes) -> tuple[bytes, str]:
+    """用 OpenCV 定位 U2 adbc2 验证图中的半透明圆点并用红圈十字高亮，置信度不足时安全回退原图。"""
+    try:
+        import cv2
+        import numpy as np
+    except Exception:
+        return image, "未能预定位，请直接观察图中的半透明圆点"
+    try:
+        frame = cv2.imdecode(np.frombuffer(image, dtype=np.uint8), cv2.IMREAD_COLOR)
+        if frame is None:
+            return image, "未能预定位，请直接观察图中的半透明圆点"
+        gray = cv2.medianBlur(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), 5)
+        h, w = gray.shape[:2]
+        shortest = min(h, w)
+        circles = cv2.HoughCircles(
+            gray,
+            cv2.HOUGH_GRADIENT,
+            dp=1.2,
+            minDist=max(30, shortest // 10),
+            param1=80,
+            param2=28,
+            minRadius=max(12, int(shortest * 0.035)),
+            maxRadius=max(24, int(shortest * 0.085)),
+        )
+        if circles is None:
+            return image, "未能预定位，请直接观察图中的半透明圆点"
+        yy, xx = np.ogrid[:h, :w]
+        ranked = []
+        for raw_x, raw_y, raw_r in circles[0]:
+            mask = (xx - raw_x) ** 2 + (yy - raw_y) ** 2 <= (raw_r * 0.72) ** 2
+            if not mask.any():
+                continue
+            ranked.append((float(gray[mask].std()), int(round(raw_x)), int(round(raw_y)), int(round(raw_r))))
+        if not ranked:
+            return image, "未能预定位，请直接观察图中的半透明圆点"
+        deviation, x, y, radius = min(ranked)
+        if deviation > 24:
+            return image, "预定位置信度不足，请直接观察图中的半透明圆点"
+        cv2.circle(frame, (x, y), radius + 7, (0, 0, 255), 4)
+        cv2.line(frame, (max(0, x - radius - 12), y), (min(w - 1, x + radius + 12), y), (0, 0, 255), 2)
+        cv2.line(frame, (x, max(0, y - radius - 12)), (x, min(h - 1, y + radius + 12)), (0, 0, 255), 2)
+        ok, encoded = cv2.imencode(".png", frame)
+        horiz = "左侧" if x < w * 0.45 else ("右侧" if x > w * 0.55 else "水平中央")
+        vert = "上方" if y < h * 0.4 else ("下方" if y > h * 0.6 else "垂直中央")
+        marker = f"圆点中心在整图{horiz}{vert}（x={x}/{w}, y={y}/{h}）"
+        return (bytes(encoded) if ok else image), marker
+    except Exception:
+        return image, "未能预定位，请直接观察图中的半透明圆点"
+
+
+def _solve_u2_vision(
+    ctx: TaskContext,
+    image_bytes: bytes,
+    options: list[str],
+    *,
+    api_base: str,
+    api_key: str,
+    model: str,
+) -> int | None:
+    """调用 OpenAI 兼容视觉接口进行 U2 4 选 1 识图，失败返回 None 供随机兜底。"""
+    highlighted, marker = _highlight_u2_marker(image_bytes)
+    b64 = base64.b64encode(highlighted).decode("ascii")
+    mime = "image/png" if highlighted.startswith(b"\x89PNG") else "image/jpeg"
+    prompt = (
+        "这是 U2 动漫花园签到验证图，由多张动漫作品海报拼贴而成，半透明圆形斑点是目标标记。"
+        "请先准确定位圆点落在哪一张海报上，不要被其他海报上的文字误导；再根据该海报的角色、画风、标题线索与以下候选作品逐一比对。"
+        f"程序预定位提示：{marker}（如果图上有红圈与十字线，它们标记的就是目标圆点位置）。"
+        "可简短分析，最后一行必须严格输出 FINAL=编号（1 到 4）；确实无法判断输出 FINAL=0。\n"
+        + "\n".join(f"{i + 1}. {opt}" for i, opt in enumerate(options))
+    )
+    base = api_base.strip().rstrip("/")
+    endpoint = base if base.endswith("/chat/completions") else f"{base}/chat/completions"
+    payload = {
+        "model": model.strip() or "gpt-4.1-mini",
+        "temperature": 0,
+        "max_tokens": 256,
+        "messages": [
+            {"role": "system", "content": "你是严谨的动漫海报视觉识别助手，最后一行只输出 FINAL=编号。"},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": prompt},
+                    {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
+                ],
+            },
+        ],
+    }
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    for attempt in range(1, 3):
+        try:
+            with httpx.Client(timeout=45.0, follow_redirects=True) as client:
+                resp = client.post(endpoint, json=payload, headers=headers)
+            if resp.status_code >= 400:
+                ctx.log.warning(f"U2 视觉接口第 {attempt} 次返回 HTTP {resp.status_code}")
+                continue
+            data = resp.json()
+            content = str(data["choices"][0]["message"]["content"] or "")
+            m = re.search(r"FINAL\s*[:=]\s*(\d+)", content, flags=re.I)
+            if m:
+                idx = int(m.group(1)) - 1
+                if 0 <= idx < len(options):
+                    ctx.log.info(f"U2 视觉识图命中选项 #{idx + 1}（{marker}）: {options[idx][:48]}")
+                    return idx
+            ctx.log.warning(f"U2 视觉模型第 {attempt} 次未给出确定选项，重试中")
+        except Exception as exc:
+            ctx.log.warning(f"U2 视觉识图第 {attempt} 次调用异常: {exc}")
+    return None
+
+
 def _run_u2_showup(ctx: TaskContext, site_url: str) -> TaskResult:
     cookies = _load_merged_cookies(ctx, include_secret_cookie=True)
     if not cookies:
@@ -239,27 +359,57 @@ def _run_u2_showup(ctx: TaskContext, site_url: str) -> TaskResult:
     if not _is_logged_in(str(r.url), r.text):
         return TaskResult.need_action("U2 会话已失效，请在急救面板粘贴最新 Cookie", action="cookie", cooldown=True)
 
-    action, hidden, captchas = parse_u2_showup_form(r.text)
+    action, hidden, captchas, img_src = parse_u2_showup_form(r.text)
     if not action or not captchas:
         summary = parse_u2_showup_result(r.text, already=True)
         ctx.log.info(f"U2 无需重复签到: {summary}")
         return TaskResult.ok(summary, slot_tag="U2 · 已签")
 
-    chosen_name, chosen_val = random.choice(captchas)
-    message = str(ctx.config.get("showup_message") or "日常冒泡签到打卡~").strip()
-    if len(message) < 5:
-        message = "日常冒泡签到打卡~"
+    vision_key = ctx.secrets.get("vision_api_key", "").strip()
+    vision_base = str(ctx.config.get("vision_api_base") or "https://api.openai.com/v1").strip()
+    vision_model = str(ctx.config.get("vision_model") or "gpt-4.1-mini").strip()
+
+    chosen_idx: int | None = None
+    used_vision = False
+    if vision_key and img_src:
+        try:
+            img_url = urljoin(site_url + "/", img_src)
+            r_img = ctx.http.get(img_url, cookies=cookies, headers={"Referer": showup_url})
+            if r_img.status_code == 200 and len(r_img.content) > 200:
+                ctx.log.info(f"已获取 U2 验证图（{len(r_img.content)} 字节），调用视觉模型 {vision_model} 识别")
+                chosen_idx = _solve_u2_vision(
+                    ctx,
+                    r_img.content,
+                    [v for _, v in captchas],
+                    api_base=vision_base,
+                    api_key=vision_key,
+                    model=vision_model,
+                )
+                used_vision = chosen_idx is not None
+            else:
+                ctx.log.warning(f"U2 验证图下载异常 (HTTP {r_img.status_code})，回退随机选项")
+        except Exception as exc:
+            ctx.log.warning(f"U2 视觉识图流程异常 ({exc})，回退随机选项")
+    elif not vision_key:
+        ctx.log.info("未配置视觉识图 API Key，使用默认随机选项完成保号签到")
+
+    if chosen_idx is None:
+        chosen_idx = random.randrange(len(captchas))
+    chosen_name, chosen_val = captchas[chosen_idx]
+
+    custom_msg = str(ctx.config.get("showup_message") or "").strip()
+    message = custom_msg if len(custom_msg) >= 5 else random.choice(_U2_DEFAULT_MESSAGES)
 
     form_data = dict(hidden)
     form_data["message"] = message
     form_data[chosen_name] = chosen_val
     post_url = urljoin(site_url + "/", action)
-    ctx.log.info(f"U2 已解析问答表单（{len(captchas)} 选项），提交留言并完成签到")
+    ctx.log.info(f"U2 提交签到（{'视觉识图' if used_vision else '随机保号'}，选项 #{chosen_idx + 1}，留言：{message}）")
     r_post = ctx.http.post(
         post_url,
         data=form_data,
         cookies=cookies,
-        headers={"Referer": showup_url},
+        headers={"Referer": showup_url, "Origin": site_url},
     )
     if r_post.status_code >= 400:
         return TaskResult.failed(f"U2 签到提交失败 (HTTP {r_post.status_code})")
@@ -267,13 +417,13 @@ def _run_u2_showup(ctx: TaskContext, site_url: str) -> TaskResult:
     # 提交后拉取 showup.php 校验最终签到状态与最新 UCoin
     r_check = ctx.http.get(showup_url, cookies=cookies, headers={"Referer": post_url})
     check_html = r_check.text if r_check.status_code == 200 else r_post.text
-    _, _, remaining = parse_u2_showup_form(check_html)
+    _, _, remaining, _ = parse_u2_showup_form(check_html)
     if remaining and "已签到" not in check_html and "已经签到" not in check_html and "回答" not in r_post.text:
         return TaskResult.failed("U2 签到提交后仍显示待签到状态，可能题目已过期，请重跑一次")
 
     summary = parse_u2_showup_result(r_post.text + "\n" + check_html, already=False)
     ctx.log.info(f"U2 签到完成: {summary}")
-    return TaskResult.ok(summary, slot_tag="U2 · 问答签到")
+    return TaskResult.ok(summary, slot_tag="U2 · 视觉识图" if used_vision else "U2 · 随机保号")
 
 
 def _run_mteam(ctx: TaskContext, site_url: str, username: str, password: str, totp_secret: str) -> TaskResult:
