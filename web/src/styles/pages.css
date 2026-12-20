@@ -118,8 +118,8 @@
 }
 .terminal {
   font: 12px/1.85 var(--mono);
-  background: #132019;
-  color: #dbeedd;
+  background: #111722;
+  color: #dce6f7;
   border-radius: 14px;
   padding: 16px;
   white-space: pre-wrap;
@@ -332,7 +332,7 @@
   border-color: var(--accent);
 }
 [data-theme='dark'] .source .cm-selectionBackground {
-  background: #314a3d !important;
+  background: #243652 !important;
 }
 .proxy,
 .security .panel,

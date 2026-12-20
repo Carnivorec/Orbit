@@ -2,27 +2,27 @@
 
 :root {
   color-scheme: light;
-  --bg: #f6f4ef;
+  --bg: #f5f4f0;
   --panel: #fff;
-  --ink: #1e3026;
-  --text: #35483c;
-  --muted: #69766e;
-  --line: #e6e9e3;
-  --soft: #f7f8f5;
-  --tint: #e9f3eb;
-  --hover: #f3f8f3;
-  --accent: #2f7d57;
-  --strong: #246444;
+  --ink: #192231;
+  --text: #344156;
+  --muted: #667387;
+  --line: #e4e7ee;
+  --soft: #f5f7fb;
+  --tint: #e8effc;
+  --hover: #f1f5fc;
+  --accent: #2f5fd0;
+  --strong: #2349a8;
   --on: #fff;
   --orange: #d96b38;
   --rust: #b95521;
   --warm: #fff0e4;
-  --red: #ce4555;
-  --rose: #fceded;
-  --teal: #217f79;
-  --aqua: #e4f4f1;
-  --shade: 0 1px 2px #40351d08, 0 5px 14px #58452d06, 0 20px 38px -24px #68543229;
-  --sm: 0 2px 6px #52443008, 0 1px 2px #3f382b0a;
+  --red: #d13f55;
+  --rose: #fdecee;
+  --teal: #0e7ea3;
+  --aqua: #e3f4fa;
+  --shade: 0 1px 2px #1c284108, 0 5px 14px #1f2e4d08, 0 20px 38px -24px #1c2d522a;
+  --sm: 0 2px 6px #1c284108, 0 1px 2px #1c28410a;
   --r: 22px;
   --gap: 18px;
   --button: 39px;
@@ -32,27 +32,27 @@
 }
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --bg: #111412;
-  --panel: #191d1a;
-  --ink: #edf2ee;
-  --text: #d1dbd3;
-  --muted: #a0afa5;
-  --line: #2d352f;
-  --soft: #202621;
-  --tint: #203b2d;
-  --hover: #202c24;
-  --accent: #46b882;
-  --strong: #75ce9f;
-  --on: #0d2116;
-  --orange: #e88954;
-  --rust: #f19864;
-  --warm: #39291e;
-  --red: #fb7d88;
-  --rose: #3d2529;
-  --teal: #6bcac0;
-  --aqua: #1a3532;
-  --shade: inset 0 0 0 1px #ffffff08, 0 2px 4px #0002, 0 12px 36px -15px #0005;
-  --sm: 0 2px 7px #0001, inset 0 0 0 1px #ffffff08;
+  --bg: #0f1218;
+  --panel: #171c24;
+  --ink: #eef2f8;
+  --text: #cfd8e6;
+  --muted: #96a4b8;
+  --line: #283140;
+  --soft: #1d232e;
+  --tint: #1e2d4d;
+  --hover: #1e2736;
+  --accent: #6394ff;
+  --strong: #8eb2ff;
+  --on: #0c172b;
+  --orange: #ec8d56;
+  --rust: #f39d6b;
+  --warm: #39281e;
+  --red: #fb7d8a;
+  --rose: #3d242a;
+  --teal: #5bc6e8;
+  --aqua: #17303d;
+  --shade: inset 0 0 0 1px #ffffff08, 0 2px 4px #0002, 0 12px 36px -15px #0006;
+  --sm: 0 2px 7px #0002, inset 0 0 0 1px #ffffff08;
 }
 :root[data-theme='dark'] .day,
 :root[data-theme='light'] .night {
@@ -193,7 +193,7 @@ button.danger {
   background: var(--accent);
   color: var(--on);
   border: none;
-  box-shadow: 0 4px 9px #23604116;
+  box-shadow: 0 4px 10px #254eb822;
   font-weight: 600;
   padding-inline: 17px;
 }
@@ -427,7 +427,7 @@ dialog {
   border-radius: var(--r);
   background: var(--panel);
   color: var(--ink);
-  box-shadow: 0 24px 100px #09160f38;
+  box-shadow: 0 24px 100px #0a122440;
   opacity: 0;
   transform: translateY(10px) scale(0.985);
   transition:
@@ -438,7 +438,7 @@ dialog {
   transition-behavior: allow-discrete;
 }
 dialog::backdrop {
-  background: #0e211a55;
+  background: #0d162860;
   backdrop-filter: blur(5px);
 }
 dialog[open] {
