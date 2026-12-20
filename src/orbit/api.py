@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
+from apscheduler.triggers.cron import CronTrigger
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -302,6 +303,14 @@ def create_app(config: OrbitConfig | None = None) -> FastAPI:
             },
         }
 
+    def validate_cron_expr(expr: str) -> str:
+        cleaned = " ".join(expr.strip().split())
+        try:
+            CronTrigger.from_crontab(cleaned, timezone=cfg.timezone)
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=f"执行计划格式无效（需为 5 段标准 Cron）：{exc}") from exc
+        return cleaned
+
     # ---------- Jobs ----------
     @app.get("/api/jobs", dependencies=[Depends(require_auth)])
     async def list_jobs() -> list[dict[str, Any]]:
@@ -312,10 +321,11 @@ def create_app(config: OrbitConfig | None = None) -> FastAPI:
     async def create_job(body: JobCreateReq) -> dict[str, Any]:
         if not plugins.get(body.plugin_id):
             raise HTTPException(status_code=404, detail=f"插件不存在: {body.plugin_id}")
+        cron_expr = validate_cron_expr(body.cron)
         created = db.create_job(
             name=body.name,
             plugin_id=body.plugin_id,
-            cron=body.cron,
+            cron=cron_expr,
             random_delay_sec=body.random_delay_sec,
             proxy_id=body.proxy_id,
             notify_policy=body.notify_policy,
@@ -330,6 +340,8 @@ def create_app(config: OrbitConfig | None = None) -> FastAPI:
     @app.patch("/api/jobs/{job_id}", dependencies=[Depends(require_auth)])
     async def update_job(job_id: str, body: JobUpdateReq) -> dict[str, Any]:
         patch = body.model_dump(exclude_unset=True)
+        if "cron" in patch and patch["cron"] is not None:
+            patch["cron"] = validate_cron_expr(str(patch["cron"]))
         updated = db.update_job(job_id, patch)
         if not updated:
             raise HTTPException(status_code=404, detail="任务实例不存在")
@@ -426,11 +438,12 @@ def create_app(config: OrbitConfig | None = None) -> FastAPI:
 
     @app.post("/api/plugins", dependencies=[Depends(require_auth)])
     async def create_plugin(body: PluginCreateReq) -> dict[str, Any]:
+        cron_expr = validate_cron_expr(body.default_cron)
         rec = plugins.create_plugin(
             plugin_id=body.id,
             name=body.name,
             default_engine=body.default_engine,
-            default_cron=body.default_cron,
+            default_cron=cron_expr,
             description=body.description,
         )
         engine.bus.publish("plugin_reloaded", {"plugin_id": rec.id})

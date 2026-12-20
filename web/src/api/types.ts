@@ -12,13 +12,14 @@ export type Status =
 export type Policy = 'on_fail' | 'on_success' | 'always' | 'silent'
 export type Method = 'qr' | '2fa' | 'cookie'
 export type Config = Record<string, string | number | boolean>
+export type FieldOption = string | { value: string; label: string }
 export type Field = {
   key: string
   label: string
   type: string
   required?: boolean
   secret?: boolean
-  options?: string[]
+  options?: FieldOption[]
   default?: Config[string]
   placeholder?: string
 }

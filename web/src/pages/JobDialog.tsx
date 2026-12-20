@@ -5,6 +5,7 @@ import { api } from '../api/client'
 import type { Config, Field, Job, Plugin, Policy, ProxyProfile } from '../api/types'
 import { Confirm, Loading, Modal, refresh, Screenshot, useAction } from '../components/ui'
 import { Badge, Controls, policies, updateJobs } from '../components/job'
+import { ScheduleField } from '../components/ScheduleField'
 import Rescue from './Rescue'
 
 const secret = (field: Field) => field.type === 'secret' || field.secret
@@ -31,10 +32,21 @@ function PluginField({ field: f, job }: { field: Field; job?: Job }) {
           placeholder={saved ? '已加密保存，留空保持不变' : '加密保存'}
         />
       ) : f.type === 'select' ? (
-        <select {...props} defaultValue={String(initial ?? f.options?.[0] ?? '')}>
-          {f.options?.map((o) => (
-            <option key={o}>{o}</option>
-          ))}
+        <select
+          {...props}
+          defaultValue={String(
+            initial ?? (typeof f.options?.[0] === 'string' ? f.options[0] : f.options?.[0]?.value) ?? '',
+          )}
+        >
+          {f.options?.map((o) => {
+            const val = typeof o === 'string' ? o : o.value
+            const text = typeof o === 'string' ? o : o.label
+            return (
+              <option key={val} value={val}>
+                {text}
+              </option>
+            )
+          })}
         </select>
       ) : (
         <input {...props} type={f.type} defaultValue={String(initial ?? '')} placeholder={f.placeholder} />
@@ -218,17 +230,11 @@ export function JobDialog({ job, plugins, proxies, preset, clone, close }: Props
                 placeholder="为这个账号起个名字"
               />
             </label>
-            <div className="fields" key={'cron-' + pluginId}>
-              <label>
-                Cron 表达式
-                <input
-                  className="mono"
-                  name="cron"
-                  required
-                  defaultValue={job?.cron || plugin?.default_cron}
-                  placeholder="0 8 * * *"
-                />
-              </label>
+            <ScheduleField
+              key={'cron-' + pluginId + '-' + (job?.id || 'new')}
+              defaultValue={job?.cron || plugin?.default_cron}
+            />
+            <div className="fields">
               <label>
                 随机延迟上限（秒）
                 <input
@@ -239,20 +245,20 @@ export function JobDialog({ job, plugins, proxies, preset, clone, close }: Props
                   defaultValue={job?.random_delay_sec ?? 300}
                 />
               </label>
+              <label>
+                出口代理
+                <select
+                  name="proxy"
+                  defaultValue={job?.proxy_id || proxies.find((p) => p.is_default)?.id || 'direct'}
+                >
+                  {proxies.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
-            <label>
-              出口代理
-              <select
-                name="proxy"
-                defaultValue={job?.proxy_id || proxies.find((p) => p.is_default)?.id || 'direct'}
-              >
-                {proxies.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </label>
             <fieldset>
               <legend>通知策略</legend>
               <div className="policy">

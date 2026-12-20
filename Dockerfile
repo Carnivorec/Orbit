@@ -16,7 +16,7 @@ WORKDIR /app
 COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --locked --no-dev --no-install-project
 COPY src/ ./src/
-RUN uv sync --locked --no-dev --no-editable
+RUN uv build --wheel --out-dir /tmp/dist
 
 FROM python:3.13-slim-trixie
 COPY --from=ghcr.io/astral-sh/uv:0.9.18 /uv /bin/
@@ -28,8 +28,6 @@ RUN apt-get update \
 
 WORKDIR /app
 COPY --from=build /app/.venv /app/.venv
-COPY --from=web /app/web/dist /app/web
-COPY tasks/ /app/builtin-tasks/
 
 ENV PATH=/app/.venv/bin:$PATH \
     TZ=Asia/Shanghai \
@@ -38,8 +36,14 @@ ENV PATH=/app/.venv/bin:$PATH \
     ORBIT_WEB_DIR=/app/web \
     PYTHONUNBUFFERED=1
 
-# 预拉取 Camoufox 浏览器内核进镜像，避免容器冷启动后再联网下载
+# 预拉取 Camoufox 浏览器内核进镜像（置于应用代码层之前，后续代码/UI 更新不触发重拉）
 RUN python -m camoufox fetch
+
+COPY --from=build /tmp/dist/*.whl /tmp/dist/
+RUN uv pip install --python /app/.venv/bin/python --no-deps --no-index /tmp/dist/*.whl \
+    && rm -rf /tmp/dist
+COPY --from=web /app/web/dist /app/web
+COPY tasks/ /app/builtin-tasks/
 
 EXPOSE 18780
 ENTRYPOINT ["orbit"]

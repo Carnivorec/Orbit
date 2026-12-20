@@ -462,6 +462,7 @@ class OrbitDB:
         if "config" in patch and isinstance(patch["config"], dict):
             fields.append("config_json=?")
             values.append(json.dumps(patch["config"], ensure_ascii=False))
+        secrets_updated = False
         if "secrets" in patch and isinstance(patch["secrets"], dict):
             merged = self.get_job_secrets(job_id)
             for k, v in patch["secrets"].items():
@@ -469,8 +470,16 @@ class OrbitDB:
                     merged.pop(k, None)
                 elif str(v) != "":
                     merged[str(k)] = str(v)
+                    secrets_updated = True
             fields.append("secrets_enc=?")
             values.append(self.vault.encrypt_json(merged) if merged else "")
+        if secrets_updated and (existing.get("cooldown_reason") or existing.get("status") == "need_action"):
+            if "cooldown_reason" not in patch:
+                fields.append("cooldown_reason=?")
+                values.append(None)
+            if "status" not in patch and "enabled" not in patch:
+                fields.append("status=?")
+                values.append("idle" if existing["enabled"] else "disabled")
 
         if fields:
             fields.append("updated_at=?")

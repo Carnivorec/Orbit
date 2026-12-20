@@ -14,6 +14,7 @@ import type { Job, Overview, Status } from '../api/types'
 import { Badge, Controls, Engine, Identity, next, policies, states } from '../components/job'
 import { change, Loading, Screenshot, useData } from '../components/ui'
 import Valley from '../components/Valley'
+import { formatScheduleLabel } from '../utils/cron'
 import { JobDialog } from './JobDialog'
 import Rescue from './Rescue'
 
@@ -259,7 +260,7 @@ export default function Dashboard() {
               <b>连签率</b>
             </div>
             <span>通道</span>
-            <span>Cron / 下次执行</span>
+            <span>执行计划 / 下次执行</span>
             <span>代理 / 通知</span>
             <span>操作</span>
           </div>
@@ -281,8 +282,8 @@ export default function Dashboard() {
               </div>
               <Week job={j} />
               <Engine job={j} />
-              <div className="schedule">
-                <code>{j.cron}</code>
+              <div className="schedule" title={'Cron: ' + j.cron}>
+                <span className="plan">{formatScheduleLabel(j.cron)}</span>
                 <small>
                   <AlarmClock />
                   {next(j)}

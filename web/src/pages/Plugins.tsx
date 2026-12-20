@@ -21,6 +21,7 @@ import {
   useAction,
   useData,
 } from '../components/ui'
+import { ScheduleField } from '../components/ScheduleField'
 
 const syntax = syntaxHighlighting(
   HighlightStyle.define([
@@ -133,20 +134,15 @@ function NewPlugin({ close, select }: { close: () => void; select: (id: string) 
           说明
           <textarea name="description" rows={2} />
         </label>
-        <div className="fields">
-          <label>
-            默认引擎
-            <select name="engine">
-              <option>http</option>
-              <option>chromium</option>
-              <option>camoufox</option>
-            </select>
-          </label>
-          <label>
-            默认 Cron
-            <input name="cron" defaultValue="0 8 * * *" required />
-          </label>
-        </div>
+        <label>
+          默认引擎
+          <select name="engine">
+            <option>http</option>
+            <option>chromium</option>
+            <option>camoufox</option>
+          </select>
+        </label>
+        <ScheduleField legend="默认执行计划" defaultValue="0 8 * * *" />
         <button className="primary" disabled={busy}>
           创建插件
         </button>

@@ -132,9 +132,18 @@ def test_api_auth_isolation_and_full_lifecycle(tmp_path: Path) -> None:
         job_after = next(j for j in client.get("/api/jobs").json() if j["id"] == job["id"])
         assert job_after["proxy_id"] == "direct"
 
-        # 6. 通知策略切换与 Cookie 急救
-        patched = client.patch(f"/api/jobs/{job['id']}", json={"notify_policy": "silent"}).json()
+        # 6. 通知策略切换、Cron 校验、凭据更新自动解除冷却与 Cookie 急救
+        assert client.patch(f"/api/jobs/{job['id']}", json={"cron": "99 99 * * *"}).status_code == 422
+        patched = client.patch(
+            f"/api/jobs/{job['id']}",
+            json={"notify_policy": "silent", "cron": "15 8 * * mon-fri"},
+        ).json()
         assert patched["notify_policy"] == "silent"
+        assert patched["cron"] == "15 8 * * mon-fri"
+        app.state.db.update_job(job["id"], {"status": "need_action", "cooldown_reason": "密码错误"})
+        unlocked = client.patch(f"/api/jobs/{job['id']}", json={"secrets": {"password": "new"}}).json()
+        assert unlocked["cooldown_reason"] is None
+        assert unlocked["status"] == "idle"
         rescued = client.post(f"/api/jobs/{job['id']}/rescue/cookie", json={"cookie": "SID=abc123; UID=999"}).json()
         assert rescued["status"] == "ok"
         assert "Cookie" in rescued["slot_tag"]

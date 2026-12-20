@@ -469,8 +469,15 @@ article.task-row {
   color: var(--muted);
 }
 .schedule code,
+.schedule .plan,
 .route {
   font-size: 12px;
+}
+.schedule .plan {
+  display: block;
+  font-weight: 500;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
 }
 .schedule small,
 .route small {
@@ -643,6 +650,7 @@ button.switch:hover:enabled {
     font-size: 12px;
   }
   .schedule code,
+  .schedule .plan,
   .route,
   .engine {
     font-size: 13px;
@@ -1019,7 +1027,8 @@ button.switch:hover:enabled {
   .tasks .identity {
     font-size: 14px;
   }
-  .tasks .schedule code {
+  .tasks .schedule code,
+  .tasks .schedule .plan {
     font-size: 11px;
   }
 }
