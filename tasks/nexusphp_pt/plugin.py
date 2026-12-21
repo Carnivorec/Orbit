@@ -23,7 +23,7 @@ from orbit_sdk import TaskContext, TaskResult
 META = {
     "id": "nexusphp_pt",
     "name": "NexusPHP 通用 PT 保号签到",
-    "version": "2.3.1",
+    "version": "2.3.2",
     "description": "统一支持账密自动登录（AGSV / M-Team）、会话签到遇盾自动切 Camoufox（不可躺 / PTTime / KamePT）、U2 问答签到（支持 Responses API 与 Chat Completions 视觉识图）与 Gazelle 保号（JPopsuki）。",
     "needs_browser": True,
     "default_engine": "camoufox",
@@ -177,7 +177,7 @@ def _run_keepalive(ctx: TaskContext, site_url: str) -> TaskResult:
             elif r.status_code == 200 and _is_logged_in(str(r.url), r.text):
                 summary = parse_gazelle_stats(r.text)
                 ctx.log.info(f"{site_url} 保号活跃成功: {summary}")
-                return TaskResult.ok(summary, slot_tag="纯 HTTP · 保号")
+                return TaskResult.ok(summary, slot_tag="会话复用 · 保号")
         except Exception as exc:
             ctx.log.warning(f"HTTP 保号访问失败: {exc}")
             need_browser = True
@@ -186,10 +186,65 @@ def _run_keepalive(ctx: TaskContext, site_url: str) -> TaskResult:
     password = ctx.secrets.get("password", "").strip()
     if not need_browser and not (username and password):
         return TaskResult.need_action(
-            f"{site_url} 会话已失效，请在急救面板导入最新 Cookie 或填写账号密码",
+            f"{site_url} 未配置用户名或密码（或会话已失效），请在实例设置填写账号密码后保存",
             action="cookie",
             cooldown=True,
         )
+
+    # 优先纯 HTTP Gazelle/JPopsuki 账密登录（免开浏览器，带 keeplogged=1 持久化会话）
+    if not need_browser and username and password:
+        login_url = f"{site_url}/login.php"
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            "Referer": login_url,
+            "Origin": site_url,
+        }
+        try:
+            with httpx.Client(
+                proxy=ctx.proxy_url or None,
+                timeout=25.0,
+                follow_redirects=True,
+                headers=headers,
+            ) as client:
+                r_get = client.get(login_url)
+                if _is_cf_challenge(r_get.status_code, r_get.text):
+                    need_browser = True
+                else:
+                    r_post = client.post(
+                        login_url,
+                        data={
+                            "username": username,
+                            "password": password,
+                            "keeplogged": "1",
+                            "login": "Log In!",
+                        },
+                    )
+                    if _is_cf_challenge(r_post.status_code, r_post.text):
+                        need_browser = True
+                    elif _is_logged_in(str(r_post.url), r_post.text):
+                        host = urlsplit(site_url).hostname or ""
+                        dom = "." + host.lstrip(".") if host else ""
+                        jar_dict = {k: v for k, v in client.cookies.items() if k}
+                        if jar_dict and dom:
+                            ctx.session.save_cookies_dict(jar_dict, domain=dom)
+                        summary = parse_gazelle_stats(r_post.text)
+                        ctx.log.info(f"{site_url} HTTP 账密登录并保号成功: {summary}")
+                        return TaskResult.ok(summary, slot_tag="纯 HTTP · 账密保号")
+                    else:
+                        low_body = r_post.text.lower()
+                        if any(
+                            k in low_body
+                            for k in ("incorrect", "banned", "attempts remaining", "invalid", "密码错误", "登录失败")
+                        ):
+                            return TaskResult.need_action(
+                                f"{site_url} 账密登录被拒绝（已暂停调度防止多次失败封禁 IP，请核对用户名和密码）",
+                                action="cookie",
+                                cooldown=True,
+                            )
+                        need_browser = True
+        except Exception as exc:
+            ctx.log.warning(f"HTTP 账密登录异常 ({exc})，尝试浏览器回退")
+            need_browser = True
 
     with ctx.browser(engine="camoufox") as br:
         _inject_cookies_if_needed(br, site_url, cookies)

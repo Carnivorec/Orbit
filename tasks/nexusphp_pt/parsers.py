@@ -120,7 +120,7 @@ def parse_u2_showup_form(html_doc: str) -> tuple[str, dict[str, str], list[tuple
 def parse_u2_showup_result(html_doc: str, *, already: bool = False) -> str:
     text = _plain_text(html_doc)
     parts: list[str] = []
-    if already or any(k in text for k in ("今天已经签到", "您今天已经签到", "已签到", "已經簽到")):
+    if already:
         parts.append("U2 今日已签到（保持活跃）")
     elif "回答正确" in text or "回答正確" in text:
         parts.append("U2 问答签到成功（回答正确）")

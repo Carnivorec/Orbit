@@ -9,7 +9,7 @@
         { "value": "login_and_attend", "label": "账号密码自动登录 + 签到" },
         { "value": "attend_http", "label": "会话自动签到（遇盾切浏览器）" },
         { "value": "u2_showup", "label": "U2 动漫花园问答签到 + 保号" },
-        { "value": "keepalive", "label": "纯保号活跃（Gazelle / 无签到站）" }
+        { "value": "keepalive", "label": "纯保号活跃（Gazelle / 支持账密自动登录）" }
       ],
       "default": "login_and_attend"
     },

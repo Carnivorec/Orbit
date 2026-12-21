@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import gc
 import io
-import json
 import math
 import random
 import re
@@ -242,8 +241,28 @@ class Solvers:
                         pass
 
             page.on("response", _on_resp)
+            page.add_init_script(
+                """
+                window.__captcha_result = null;
+                window.onCaptchaVerified = function(result) {
+                    window.__captcha_result = result;
+                };
+                """
+            )
             try:
-                page.goto(captcha_url, wait_until="domcontentloaded", timeout=30000)
+                page.goto(
+                    captcha_url,
+                    wait_until="domcontentloaded",
+                    referer="https://115.com/storage/endorse/anniversary?giftView=daily",
+                    timeout=30000,
+                )
+                # 必须清掉上次会话残留的 localStorage['captcha_result']，防止 0.2s 就读回过期老票据
+                page.evaluate(
+                    """() => {
+                        window.__captcha_result = null;
+                        try { localStorage.removeItem('captcha_result'); } catch (e) {}
+                    }"""
+                )
                 page.wait_for_selector("#aliyunCaptcha-img", state="visible", timeout=18000)
                 page.wait_for_selector("#aliyunCaptcha-puzzle", state="visible", timeout=18000)
                 time.sleep(0.7)
@@ -276,6 +295,12 @@ class Solvers:
                 max_slider = float(info["track_rect"]["width"]) - float(info["slider_rect"]["width"])
                 init_pc_x = float(info["pc_rect"]["x"])
 
+                page.evaluate(
+                    """() => {
+                        window.__captcha_result = null;
+                        try { localStorage.removeItem('captcha_result'); } catch (e) {}
+                    }"""
+                )
                 page.mouse.move(sx, sy)
                 time.sleep(random.uniform(0.08, 0.14))
                 page.mouse.down()
@@ -300,14 +325,32 @@ class Solvers:
                 time.sleep(random.uniform(0.08, 0.16))
                 page.mouse.up()
 
-                for _ in range(25):
+                for _ in range(30):
                     time.sleep(0.2)
-                    raw = page.evaluate("() => localStorage.getItem('captcha_result')")
-                    if raw:
-                        parsed = json.loads(raw)
-                        if parsed.get("success") and parsed.get("captchaVerifyParam"):
-                            self._log.info(f"拼图验证通过（第 {attempt} 次，实移 {actual_moved:.1f}px，目标 {target_dx:.1f}px）")
-                            return str(parsed["captchaVerifyParam"])
+                    token = page.evaluate(
+                        """() => {
+                            if (window.__captcha_result && window.__captcha_result.success && window.__captcha_result.captchaVerifyParam) {
+                                return window.__captcha_result.captchaVerifyParam;
+                            }
+                            try {
+                                const raw = localStorage.getItem('captcha_result');
+                                if (raw) {
+                                    const parsed = JSON.parse(raw);
+                                    if (parsed && parsed.success && parsed.captchaVerifyParam) {
+                                        return parsed.captchaVerifyParam;
+                                    }
+                                }
+                            } catch (e) {}
+                            return null;
+                        }"""
+                    )
+                    if token:
+                        try:
+                            page.evaluate("() => { try { localStorage.removeItem('captcha_result'); } catch (e) {} }")
+                        except Exception:
+                            pass
+                        self._log.info(f"拼图验证通过（第 {attempt} 次，实移 {actual_moved:.1f}px，目标 {target_dx:.1f}px）")
+                        return str(token)
                 self._log.warn(f"第 {attempt} 次拼图未通过（实移={actual_moved:.1f}px，目标={target_dx:.1f}px），重建页面重试")
             except Exception as exc:
                 self._log.warn(f"第 {attempt} 次拼图验证异常: {exc}")
