@@ -277,6 +277,68 @@
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);
   background: var(--tint);
 }
+.param-plain {
+  display: grid;
+  gap: 15px;
+}
+.param-group {
+  margin: 0;
+  padding: 13px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--soft);
+  min-width: 0;
+  display: grid;
+  gap: 11px;
+}
+.param-group-head {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.param-group-body,
+.param-fold-body {
+  display: grid;
+  gap: 12px;
+}
+.param-group-body input,
+.param-group-body select,
+.param-fold-body input,
+.param-fold-body select {
+  background: var(--panel);
+}
+.param-fold {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--soft);
+  overflow: hidden;
+}
+.param-fold summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 11px 13px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
+.param-fold summary::-webkit-details-marker {
+  display: none;
+}
+.param-fold summary svg {
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+  transition: transform 0.16s;
+}
+.param-fold[open] summary svg {
+  transform: rotate(90deg);
+}
+.param-fold-body {
+  padding: 4px 13px 13px;
+  border-top: 1px solid var(--line);
+}
 .history h3 {
   min-height: 39px;
 }

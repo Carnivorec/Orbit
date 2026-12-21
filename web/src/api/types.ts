@@ -22,6 +22,9 @@ export type Field = {
   options?: FieldOption[]
   default?: Config[string]
   placeholder?: string
+  when?: Record<string, string | string[] | boolean>
+  group?: string
+  collapsible?: boolean
 }
 export interface PluginDraft {
   id: string

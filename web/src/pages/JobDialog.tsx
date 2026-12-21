@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { CopyPlus, Image, Save, Terminal, Trash2 } from 'lucide-react'
+import { ChevronRight, CopyPlus, Image, Save, Terminal, Trash2 } from 'lucide-react'
 import { api } from '../api/client'
 import type { Config, Field, Job, Plugin, Policy, ProxyProfile } from '../api/types'
 import { Confirm, Loading, Modal, refresh, Screenshot, useAction } from '../components/ui'
@@ -9,14 +9,53 @@ import { ScheduleField } from '../components/ScheduleField'
 import Rescue from './Rescue'
 
 const secret = (field: Field) => field.type === 'secret' || field.secret
-function PluginField({ field: f, job }: { field: Field; job?: Job }) {
+const optionValue = (o: NonNullable<Field['options']>[number]) => (typeof o === 'string' ? o : o.value)
+const optionLabel = (o: NonNullable<Field['options']>[number]) => (typeof o === 'string' ? o : o.label)
+
+function initialConfigValues(fields: Field[], job?: Job): Config {
+  const out: Config = { ...(job?.config || {}) }
+  for (const f of fields) {
+    if (secret(f) || f.key in out) continue
+    if (f.default !== undefined) out[f.key] = f.default
+    else if (f.type === 'select' && f.options?.length) out[f.key] = optionValue(f.options[0])
+    else if (f.type === 'boolean') out[f.key] = false
+    else out[f.key] = ''
+  }
+  return out
+}
+
+function matchesWhen(field: Field, values: Config): boolean {
+  if (!field.when) return true
+  return Object.entries(field.when).every(([k, expected]) => {
+    const cur = values[k]
+    if (Array.isArray(expected)) return expected.includes(String(cur ?? ''))
+    if (typeof expected === 'boolean') return Boolean(cur) === expected
+    return String(cur ?? '') === expected
+  })
+}
+
+function PluginField({
+  field: f,
+  job,
+  value,
+  onValue,
+}: {
+  field: Field
+  job?: Job
+  value: Config[string] | undefined
+  onValue: (key: string, val: Config[string]) => void
+}) {
   const saved = job?.secret_keys.includes(f.key)
   const props = { name: 'param-' + f.key, required: !!f.required && !saved }
-  const initial = job?.config[f.key] ?? f.default
   if (f.type === 'boolean')
     return (
       <label className="check">
-        <input type="checkbox" {...props} defaultChecked={!!initial} />
+        <input
+          type="checkbox"
+          {...props}
+          checked={!!value}
+          onChange={(e) => onValue(f.key, e.target.checked)}
+        />
         {f.label}
       </label>
     )
@@ -34,25 +73,50 @@ function PluginField({ field: f, job }: { field: Field; job?: Job }) {
       ) : f.type === 'select' ? (
         <select
           {...props}
-          defaultValue={String(
-            initial ?? (typeof f.options?.[0] === 'string' ? f.options[0] : f.options?.[0]?.value) ?? '',
-          )}
+          value={String(value ?? (f.options?.[0] ? optionValue(f.options[0]) : ''))}
+          onChange={(e) => onValue(f.key, e.target.value)}
         >
           {f.options?.map((o) => {
-            const val = typeof o === 'string' ? o : o.value
-            const text = typeof o === 'string' ? o : o.label
+            const val = optionValue(o)
             return (
               <option key={val} value={val}>
-                {text}
+                {optionLabel(o)}
               </option>
             )
           })}
         </select>
       ) : (
-        <input {...props} type={f.type} defaultValue={String(initial ?? '')} placeholder={f.placeholder} />
+        <input
+          {...props}
+          type={f.type}
+          value={String(value ?? '')}
+          placeholder={f.placeholder}
+          onChange={(e) => onValue(f.key, f.type === 'number' && e.target.value !== '' ? Number(e.target.value) : e.target.value)}
+        />
       )}
     </label>
   )
+}
+
+interface FieldGroup {
+  name: string
+  collapsible: boolean
+  items: { field: Field; index: number }[]
+}
+
+function groupFields(fields: Field[]): FieldGroup[] {
+  const groups: FieldGroup[] = []
+  fields.forEach((field, index) => {
+    const name = field.group || ''
+    const collapsible = !!field.collapsible
+    const last = groups.at(-1)
+    if (last && last.name === name && last.collapsible === collapsible) {
+      last.items.push({ field, index })
+    } else {
+      groups.push({ name, collapsible, items: [{ field, index }] })
+    }
+  })
+  return groups
 }
 function History({ job }: { job: Job }) {
   const runs = useQuery({ queryKey: ['history', job.id], queryFn: () => api.history(job.id) })
@@ -141,8 +205,18 @@ export function JobDialog({ job, plugins, proxies, preset, clone, close }: Props
   const [overlay, setOverlay] = useState<'delete' | 'rescue'>()
   const { busy, act } = useAction()
   const plugin = plugins.find((p) => p.id === pluginId)
-  const schema = plugin?.config_schema || []
-  const fields = Array.isArray(schema) ? schema : schema.fields
+  const fields = useMemo(() => {
+    const schema = plugin?.config_schema || []
+    return Array.isArray(schema) ? schema : schema.fields
+  }, [plugin])
+  const [values, setValues] = useState<Config>(() => initialConfigValues(fields, job))
+  useEffect(() => {
+    setValues(initialConfigValues(fields, job))
+  }, [pluginId, fields, job])
+  const visibleFields = useMemo(() => fields.filter((f) => matchesWhen(f, values)), [fields, values])
+  const groupedFields = useMemo(() => groupFields(visibleFields), [visibleFields])
+  const setFieldValue = (key: string, val: Config[string]) => setValues((prev) => ({ ...prev, [key]: val }))
+
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     const formElement = e.currentTarget
@@ -150,7 +224,7 @@ export function JobDialog({ job, plugins, proxies, preset, clone, close }: Props
     const text = (key: string) => String(form.get(key) ?? '').trim()
     const config: Config = { ...job?.config }
     const secrets: Record<string, string> = {}
-    for (const field of fields) {
+    for (const field of visibleFields) {
       const key = 'param-' + field.key
       const value = String(form.get(key) ?? '')
       if (secret(field)) {
@@ -173,8 +247,9 @@ export function JobDialog({ job, plugins, proxies, preset, clone, close }: Props
         if (!draft.name || !draft.cron) throw new Error('请填写名称和执行计划')
         if (job) {
           await api.patchJob(job.id, draft)
-          fields.filter(secret).forEach((f) => {
-            ;(formElement.elements.namedItem('param-' + f.key) as HTMLInputElement).value = ''
+          visibleFields.filter(secret).forEach((f) => {
+            const el = formElement.elements.namedItem('param-' + f.key)
+            if (el instanceof HTMLInputElement) el.value = ''
           })
         } else await api.createJob({ ...draft, plugin_id: pluginId, enabled: form.has('enabled') })
         await Promise.all([updateJobs(), refresh('plugins')])
@@ -275,10 +350,44 @@ export function JobDialog({ job, plugins, proxies, preset, clone, close }: Props
                 ))}
               </div>
             </fieldset>
-            {fields.length > 0 && <h3>{plugin?.name} · 参数与密钥</h3>}
-            {fields.map((f) => (
-              <PluginField field={f} key={pluginId + '-' + f.key} job={job} />
-            ))}
+            {visibleFields.length > 0 && <h3>{plugin?.name} · 参数与密钥</h3>}
+            {groupedFields.map((grp, gIdx) => {
+              const renderItems = grp.items.map(({ field: f, index }) => (
+                <PluginField
+                  field={f}
+                  key={`${pluginId}-${f.key}-${index}`}
+                  job={job}
+                  value={values[f.key]}
+                  onValue={setFieldValue}
+                />
+              ))
+              if (!grp.name) return <div className="param-plain" key={`g-${gIdx}`}>{renderItems}</div>
+              if (grp.collapsible) {
+                const hasAnySaved = grp.items.some(({ field: f }) =>
+                  secret(f)
+                    ? job?.secret_keys.includes(f.key)
+                    : Boolean(String(job?.config[f.key] ?? '').trim()),
+                )
+                return (
+                  <details className="param-fold" key={`fold-${grp.name}-${gIdx}`} open={hasAnySaved}>
+                    <summary>
+                      <ChevronRight />
+                      <span>{grp.name}</span>
+                    </summary>
+                    <div className="param-fold-body">{renderItems}</div>
+                  </details>
+                )
+              }
+              return (
+                <fieldset className="param-group" key={`grp-${grp.name}-${gIdx}`}>
+                  <legend className="visually-hidden">{grp.name}</legend>
+                  <div className="param-group-head" aria-hidden="true">
+                    {grp.name}
+                  </div>
+                  <div className="param-group-body">{renderItems}</div>
+                </fieldset>
+              )
+            })}
             {!job && (
               <label className="check">
                 <input type="checkbox" name="enabled" defaultChecked />

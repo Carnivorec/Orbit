@@ -729,26 +729,163 @@
       "files": {
         "plugin.py": "\"\"\"NexusPHP 通用 PT 签到与保号入口\"\"\"\nfrom orbit_sdk import TaskContext, TaskResult\nfrom .parsers import parse_magic_points\n\nMETA = {\n    \"id\": \"nexusphp_pt\",\n    \"name\": \"NexusPHP 通用 PT 保号签到\",\n    \"needs_browser\": True,\n    \"default_engine\": \"camoufox\",\n    \"default_cron\": \"25 6 * * *\",\n    \"interactive_auth\": [\"cookie\"],\n}\n\n\ndef run(ctx: TaskContext) -> TaskResult:\n    url = ctx.config[\"site_url\"].rstrip(\"/\")\n    resp = ctx.http.get(f\"{url}/attendance.php\")\n    if \"attendance\" not in resp.text and ctx.secrets.get(\"totp_secret\"):\n        otp = ctx.solvers.totp(ctx.secrets[\"totp_secret\"])\n        ctx.log.info(f\"已生成 TOTP 动态码 ({len(otp)} 位)\")\n    magic = parse_magic_points(resp.text)\n    return TaskResult.ok(f\"签到成功 · 魔力值 {magic}\")\n",
         "parsers.py": "import re\n\ndef parse_magic_points(html: str) -> str:\n    m = re.search(r\"魔力值[^0-9]*([0-9,]+(?:\\.[0-9]+)?)\", html)\n    return m.group(1) if m else \"未知\"\n",
-        "config_schema.json": "{\n  \"fields\": [\n    { \"key\": \"site_url\", \"label\": \"站点地址\", \"type\": \"url\", \"required\": true },\n    { \"key\": \"cookie\", \"label\": \"会话 Cookie\", \"type\": \"secret\", \"required\": false },\n    { \"key\": \"totp_secret\", \"label\": \"TOTP 密钥\", \"type\": \"secret\", \"required\": false }\n  ]\n}\n"
+        "config_schema.json": "{\n  \"fields\": [\n    {\n      \"key\": \"site_url\",\n      \"label\": \"站点地址\",\n      \"type\": \"url\",\n      \"required\": true,\n      \"placeholder\": \"https://pt.agsvpt.cn\"\n    },\n    {\n      \"key\": \"mode\",\n      \"label\": \"签到与登录方式\",\n      \"type\": \"select\",\n      \"options\": [\n        {\n          \"value\": \"login_and_attend\",\n          \"label\": \"账号密码自动登录 + 签到\"\n        },\n        {\n          \"value\": \"attend_http\",\n          \"label\": \"会话自动签到（遇盾切浏览器）\"\n        },\n        {\n          \"value\": \"u2_showup\",\n          \"label\": \"U2 动漫花园问答签到 + 保号\"\n        },\n        {\n          \"value\": \"keepalive\",\n          \"label\": \"纯保号活跃（Gazelle / 账密自动登录）\"\n        }\n      ],\n      \"default\": \"login_and_attend\"\n    },\n    {\n      \"key\": \"username\",\n      \"label\": \"用户名\",\n      \"type\": \"secret\",\n      \"required\": false,\n      \"group\": \"账号凭据\",\n      \"when\": {\n        \"mode\": [\n          \"login_and_attend\",\n          \"keepalive\"\n        ]\n      }\n    },\n    {\n      \"key\": \"password\",\n      \"label\": \"密码\",\n      \"type\": \"secret\",\n      \"required\": false,\n      \"group\": \"账号凭据\",\n      \"when\": {\n        \"mode\": [\n          \"login_and_attend\",\n          \"keepalive\"\n        ]\n      }\n    },\n    {\n      \"key\": \"totp_secret\",\n      \"label\": \"二步验证密钥（可选）\",\n      \"type\": \"secret\",\n      \"required\": false,\n      \"group\": \"账号凭据\",\n      \"when\": {\n        \"mode\": \"login_and_attend\"\n      }\n    },\n    {\n      \"key\": \"cookie\",\n      \"label\": \"会话 Cookie\",\n      \"type\": \"secret\",\n      \"required\": false,\n      \"group\": \"会话凭据\",\n      \"when\": {\n        \"mode\": \"attend_http\"\n      }\n    },\n    {\n      \"key\": \"username\",\n      \"label\": \"用户名（过期自动重登用）\",\n      \"type\": \"secret\",\n      \"required\": false,\n      \"group\": \"过期自动重登凭据（可选）\",\n      \"collapsible\": true,\n      \"when\": {\n        \"mode\": \"attend_http\"\n      }\n    },\n    {\n      \"key\": \"password\",\n      \"label\": \"密码（过期自动重登用）\",\n      \"type\": \"secret\",\n      \"required\": false,\n      \"group\": \"过期自动重登凭据（可选）\",\n      \"collapsible\": true,\n      \"when\": {\n        \"mode\": \"attend_http\"\n      }\n    },\n    {\n      \"key\": \"cookie\",\n      \"label\": \"会话 Cookie\",\n      \"type\": \"secret\",\n      \"required\": false,\n      \"group\": \"U2 签到设置\",\n      \"when\": {\n        \"mode\": \"u2_showup\"\n      }\n    },\n    {\n      \"key\": \"showup_message\",\n      \"label\": \"签到留言（≥5 字，留空随机自然短语）\",\n      \"type\": \"text\",\n      \"required\": false,\n      \"placeholder\": \"一切随缘~\",\n      \"group\": \"U2 签到设置\",\n      \"when\": {\n        \"mode\": \"u2_showup\"\n      }\n    },\n    {\n      \"key\": \"vision_api_key\",\n      \"label\": \"识图 API Key（留空走默认随机保号）\",\n      \"type\": \"secret\",\n      \"required\": false,\n      \"group\": \"U2 视觉识图答题（可选）\",\n      \"collapsible\": true,\n      \"when\": {\n        \"mode\": \"u2_showup\"\n      }\n    },\n    {\n      \"key\": \"vision_api_base\",\n      \"label\": \"接口地址（支持 Responses / Chat 兼容）\",\n      \"type\": \"url\",\n      \"required\": false,\n      \"placeholder\": \"https://api.openai.com/v1\",\n      \"group\": \"U2 视觉识图答题（可选）\",\n      \"collapsible\": true,\n      \"when\": {\n        \"mode\": \"u2_showup\"\n      }\n    },\n    {\n      \"key\": \"vision_model\",\n      \"label\": \"识图模型（留空默认 gpt-6-luna）\",\n      \"type\": \"text\",\n      \"required\": false,\n      \"placeholder\": \"gpt-6-luna / gpt-6.1-terra / gemini-3.8-flash\",\n      \"group\": \"U2 视觉识图答题（可选）\",\n      \"collapsible\": true,\n      \"when\": {\n        \"mode\": \"u2_showup\"\n      }\n    }\n  ]\n}\n"
       },
       "config_schema": [
         {
           "key": "site_url",
           "label": "站点地址",
           "type": "url",
-          "required": true
+          "required": true,
+          "placeholder": "https://pt.agsvpt.cn"
+        },
+        {
+          "key": "mode",
+          "label": "签到与登录方式",
+          "type": "select",
+          "options": [
+            {
+              "value": "login_and_attend",
+              "label": "账号密码自动登录 + 签到"
+            },
+            {
+              "value": "attend_http",
+              "label": "会话自动签到（遇盾切浏览器）"
+            },
+            {
+              "value": "u2_showup",
+              "label": "U2 动漫花园问答签到 + 保号"
+            },
+            {
+              "value": "keepalive",
+              "label": "纯保号活跃（Gazelle / 账密自动登录）"
+            }
+          ],
+          "default": "login_and_attend"
+        },
+        {
+          "key": "username",
+          "label": "用户名",
+          "type": "secret",
+          "required": false,
+          "group": "账号凭据",
+          "when": {
+            "mode": [
+              "login_and_attend",
+              "keepalive"
+            ]
+          }
+        },
+        {
+          "key": "password",
+          "label": "密码",
+          "type": "secret",
+          "required": false,
+          "group": "账号凭据",
+          "when": {
+            "mode": [
+              "login_and_attend",
+              "keepalive"
+            ]
+          }
+        },
+        {
+          "key": "totp_secret",
+          "label": "二步验证密钥（可选）",
+          "type": "secret",
+          "required": false,
+          "group": "账号凭据",
+          "when": {
+            "mode": "login_and_attend"
+          }
         },
         {
           "key": "cookie",
           "label": "会话 Cookie",
           "type": "secret",
-          "required": false
+          "required": false,
+          "group": "会话凭据",
+          "when": {
+            "mode": "attend_http"
+          }
         },
         {
-          "key": "totp_secret",
-          "label": "TOTP 密钥",
+          "key": "username",
+          "label": "用户名（过期自动重登用）",
           "type": "secret",
-          "required": false
+          "required": false,
+          "group": "过期自动重登凭据（可选）",
+          "collapsible": true,
+          "when": {
+            "mode": "attend_http"
+          }
+        },
+        {
+          "key": "password",
+          "label": "密码（过期自动重登用）",
+          "type": "secret",
+          "required": false,
+          "group": "过期自动重登凭据（可选）",
+          "collapsible": true,
+          "when": {
+            "mode": "attend_http"
+          }
+        },
+        {
+          "key": "cookie",
+          "label": "会话 Cookie",
+          "type": "secret",
+          "required": false,
+          "group": "U2 签到设置",
+          "when": {
+            "mode": "u2_showup"
+          }
+        },
+        {
+          "key": "showup_message",
+          "label": "签到留言（≥5 字，留空随机自然短语）",
+          "type": "text",
+          "required": false,
+          "placeholder": "一切随缘~",
+          "group": "U2 签到设置",
+          "when": {
+            "mode": "u2_showup"
+          }
+        },
+        {
+          "key": "vision_api_key",
+          "label": "识图 API Key（留空走默认随机保号）",
+          "type": "secret",
+          "required": false,
+          "group": "U2 视觉识图答题（可选）",
+          "collapsible": true,
+          "when": {
+            "mode": "u2_showup"
+          }
+        },
+        {
+          "key": "vision_api_base",
+          "label": "接口地址（支持 Responses / Chat 兼容）",
+          "type": "url",
+          "required": false,
+          "placeholder": "https://api.openai.com/v1",
+          "group": "U2 视觉识图答题（可选）",
+          "collapsible": true,
+          "when": {
+            "mode": "u2_showup"
+          }
+        },
+        {
+          "key": "vision_model",
+          "label": "识图模型（留空默认 gpt-6-luna）",
+          "type": "text",
+          "required": false,
+          "placeholder": "gpt-6-luna / gpt-6.1-terra / gemini-3.8-flash",
+          "group": "U2 视觉识图答题（可选）",
+          "collapsible": true,
+          "when": {
+            "mode": "u2_showup"
+          }
         }
       ],
       "job_count": 1
