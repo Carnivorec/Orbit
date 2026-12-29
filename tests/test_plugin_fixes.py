@@ -238,3 +238,37 @@ def test_ehentai_case_insensitive_dawn_and_strict_login() -> None:
 
     st_exp, _ = eh.parse_news_html("<html><body>Please Log In to continue.</body></html>")
     assert st_exp == "expired"
+
+
+def test_mteam_profile_status_freshness_check() -> None:
+    from datetime import datetime, timedelta, timezone
+
+    cst = timezone(timedelta(hours=8))
+    started = datetime(2026, 12, 29, 15, 55, 0, tzinfo=cst)
+
+    fresh_payload = {
+        "code": "0",
+        "data": {
+            "memberStatus": {
+                "lastLogin": "2026-12-29 15:55:22",
+                "lastBrowse": "2026-12-29 15:55:28",
+            }
+        },
+    }
+    res = pt_plugin._parse_mteam_profile_status(fresh_payload, started_at=started)
+    assert res["login_fresh"] is True
+    assert res["browse_fresh"] is True
+    assert res["last_login"] == "2026-12-29 15:55:22"
+
+    stale_payload = {
+        "code": "0",
+        "data": {
+            "memberStatus": {
+                "lastLogin": "2026-12-26 16:07:03",
+                "lastBrowse": "2026-12-28 19:29:12",
+            }
+        },
+    }
+    res_stale = pt_plugin._parse_mteam_profile_status(stale_payload, started_at=started)
+    assert res_stale["login_fresh"] is False
+    assert res_stale["browse_fresh"] is False

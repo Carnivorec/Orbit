@@ -6,6 +6,7 @@ import base64
 import random
 import re
 import time
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
@@ -24,7 +25,7 @@ from orbit_sdk import TaskContext, TaskResult
 META = {
     "id": "nexusphp_pt",
     "name": "NexusPHP 通用 PT 保号签到",
-    "version": "2.4.0",
+    "version": "2.5.0",
     "description": "统一支持账密自动登录（AGSV / M-Team）、会话签到遇盾自动切 Camoufox（不可躺 / PTTime / KamePT）、U2 问答签到（支持 Responses API 与 Chat Completions 视觉识图）与 Gazelle 保号（JPopsuki）。",
     "needs_browser": True,
     "default_engine": "camoufox",
@@ -613,45 +614,242 @@ def _run_u2_showup(ctx: TaskContext, site_url: str) -> TaskResult:
     return TaskResult.ok(summary, slot_tag=slot_tag)
 
 
+_CST = timezone(timedelta(hours=8))
+
+_MTEAM_LOGIN_ERR_HINTS = (
+    "密碼錯誤",
+    "密码错误",
+    "帳號或密碼",
+    "账号或密码",
+    "驗證碼錯誤",
+    "验证码错误",
+    "兩步驗證",
+    "两步验证",
+    "二次驗證",
+    "二次验证",
+    "登入失敗",
+    "登录失败",
+    "已被停用",
+    "已被禁用",
+)
+
+
+def _parse_mteam_profile_status(
+    profile_payload: dict[str, Any] | None,
+    *,
+    started_at: datetime | None = None,
+) -> dict[str, Any]:
+    """解析 M-Team /api/member/profile 返回的真实 lastLogin / lastBrowse 与是否刚刷新。"""
+    data = (profile_payload or {}).get("data")
+    if not isinstance(data, dict):
+        return {"last_login": "", "last_browse": "", "login_fresh": False, "browse_fresh": False}
+    ms = data.get("memberStatus") if isinstance(data.get("memberStatus"), dict) else {}
+    last_login = str(ms.get("lastLogin") or "").strip()
+    last_browse = str(ms.get("lastBrowse") or "").strip()
+
+    def _is_fresh(ts_str: str) -> bool:
+        if not ts_str or started_at is None:
+            return False
+        try:
+            dt = datetime.strptime(ts_str[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=_CST)
+        except ValueError:
+            return False
+        # 允许服务器时钟 ±10 分钟偏差，只要不早于任务开始前 10 分钟即认定为本次刷新
+        return dt >= (started_at - timedelta(minutes=10))
+
+    return {
+        "last_login": last_login,
+        "last_browse": last_browse,
+        "login_fresh": _is_fresh(last_login),
+        "browse_fresh": _is_fresh(last_browse),
+    }
+
+
+def _extract_mteam_error(page: Any, login_api_msgs: list[str]) -> str:
+    for msg in reversed(login_api_msgs):
+        if msg:
+            return msg[:140]
+    try:
+        txt = " ".join(page.locator("body").inner_text().split())
+        for h in _MTEAM_LOGIN_ERR_HINTS:
+            if h in txt:
+                m = re.search(r"([^。！!\n]{0,40}" + re.escape(h) + r"[^。！!\n]{0,40})", txt)
+                return (m.group(1).strip() if m else txt[:120])[:140]
+    except Exception:
+        pass
+    return ""
+
+
 def _run_mteam(ctx: TaskContext, site_url: str, username: str, password: str, totp_secret: str) -> TaskResult:
+    """M-Team 强制完整重登保号：清空旧会话 -> 账密 + TOTP 登录 -> 浏览种子页 -> 核验 lastLogin/lastBrowse。"""
+    started_at = datetime.now(tz=_CST)
     login_url = f"{site_url}/login"
+
     with ctx.browser(engine="camoufox") as br:
+        # 1. 彻底清空旧 Cookie 与同源 localStorage，强制走完整登录（避免复用旧 JWT 跳过登录导致 lastLogin 不刷新）
+        br.context.clear_cookies()
         page = br.open(login_url)
-        ctx.solvers.turnstile(page, timeout=35.0)
-        time.sleep(2.0)
+        ctx.solvers.turnstile(page, timeout=40.0)
+        time.sleep(1.5)
+        try:
+            page.evaluate("() => { try { localStorage.clear(); sessionStorage.clear(); } catch (e) {} }")
+        except Exception:
+            pass
+        br.context.clear_cookies()
 
-        if not _is_mteam_logged_in(page):
-            user_el = page.locator("#username, input[name='username'], input[name='email']").first
-            pass_el = page.locator("#password, input[name='password'], input[type='password']").first
-            if user_el.count() > 0 and user_el.is_visible():
-                user_el.fill(username)
-                pass_el.fill(password)
-                submit = page.locator(
-                    "button:has-text('登 錄'), button:has-text('登录'), input[type='submit'], button[type='submit']"
-                ).first
-                submit.click()
-                time.sleep(3.5)
+        profile_payload: dict[str, Any] | None = None
+        login_api_msgs: list[str] = []
+        login_submitted = False
 
-            otp_el = page.locator("#otp-code, input[name='two_step_code'], input[name='otp'], input[placeholder*='6位']")
-            if totp_secret and otp_el.count() > 0 and otp_el.first.is_visible():
+        def _on_resp(resp: Any) -> None:
+            nonlocal profile_payload
+            u = resp.url.lower()
+            if "/api/member/profile" in u and login_submitted:
+                try:
+                    j = resp.json()
+                    if isinstance(j, dict) and isinstance(j.get("data"), dict):
+                        profile_payload = j
+                except Exception:
+                    pass
+            elif "/api/login" in u or "/api/member/login" in u:
+                try:
+                    j = resp.json()
+                    if isinstance(j, dict) and str(j.get("code") or "0") != "0":
+                        msg = str(j.get("message") or j.get("msg") or "").strip()
+                        if msg:
+                            login_api_msgs.append(msg)
+                except Exception:
+                    pass
+
+        page.on("response", _on_resp)
+
+        ctx.log.info("已清空 M-Team 旧会话，重新打开登录页执行完整保号登录...")
+        page.goto(login_url, wait_until="domcontentloaded", timeout=30000)
+        ctx.solvers.turnstile(page, timeout=40.0)
+
+        # 等待登录输入框渲染完成
+        user_el = page.locator("#username, input[name='username'], input[name='email']").first
+        pass_el = page.locator("#password, input[name='password'], input[type='password']").first
+        wait_end = time.monotonic() + 18.0
+        while time.monotonic() < wait_end:
+            if user_el.count() > 0 and user_el.is_visible() and pass_el.count() > 0 and pass_el.is_visible():
+                break
+            time.sleep(0.5)
+
+        if user_el.count() == 0 or not user_el.is_visible() or pass_el.count() == 0:
+            cur_html = page.content()
+            if _is_gateway_error(200, cur_html):
+                shot = ctx.save_screenshot(page, "mteam_gateway_err")
+                return TaskResult.failed(f"{site_url} 源站临时超时 (Cloudflare 5xx)，请稍后重试", screenshot=shot)
+            shot = ctx.save_screenshot(page, "mteam_login_form_missing")
+            return TaskResult.failed("M-Team 清空会话后未出现登录输入框，请查看现场截图", screenshot=shot)
+
+        user_el.fill(username)
+        pass_el.fill(password)
+        login_submitted = True
+        submit = page.locator(
+            "button:has-text('登 錄'), button:has-text('登录'), button:has-text('登入'), input[type='submit'], button[type='submit']"
+        ).first
+        ctx.log.info("已填入 M-Team 账号密码，提交登录...")
+        submit.click()
+
+        # 等待进入 TOTP 界面、已登录态或报错
+        otp_locator = page.locator(
+            "#otp-code, input[name='two_step_code'], input[name='otp'], input[name='code'], "
+            "input[placeholder*='6位'], input[placeholder*='驗證'], input[placeholder*='验证']"
+        )
+        did_totp = False
+        step1_deadline = time.monotonic() + 18.0
+        while time.monotonic() < step1_deadline:
+            if _is_mteam_logged_in(page):
+                break
+            if otp_locator.count() > 0 and otp_locator.first.is_visible():
+                if not totp_secret:
+                    shot = ctx.save_screenshot(page, "mteam_need_totp")
+                    return TaskResult.need_action(
+                        "M-Team 要求输入二步验证码，请在任务设置补充 TOTP 密钥",
+                        action="cookie",
+                        screenshot=shot,
+                        cooldown=True,
+                    )
                 otp_code = ctx.solvers.totp(totp_secret)
-                ctx.log.info("检测到双重验证界面，已生成并提交 6 位 TOTP 验证码")
-                otp_el.first.fill(otp_code)
+                ctx.log.info("检测到 M-Team 双重验证界面，已生成并提交 6 位 TOTP 验证码")
+                otp_locator.first.fill(otp_code)
                 btn2 = page.locator(
-                    "button:has-text('登 錄'), button:has-text('登录'), button[type='submit'], input[type='submit']"
+                    "button:has-text('登 錄'), button:has-text('登录'), button:has-text('登入'), button:has-text('確認'), button:has-text('确认'), button[type='submit'], input[type='submit']"
                 ).first
                 btn2.click()
-                time.sleep(4.5)
+                did_totp = True
+                break
+            if login_api_msgs:
+                time.sleep(0.6)
+                break
+            time.sleep(0.5)
 
-        if _is_mteam_logged_in(page):
-            ctx.session.save_from_browser(br)
-            return TaskResult.ok(f"{site_url} 保号登录成功（已完成 TOTP 双重认证）", slot_tag="Camoufox · TOTP")
-        cur_html = page.content()
-        if _is_gateway_error(200, cur_html):
-            shot = ctx.save_screenshot(page, "mteam_gateway_err")
-            return TaskResult.failed(f"{site_url} 源站临时超时 (Cloudflare 5xx)，请稍后重试", screenshot=shot)
-        shot = ctx.save_screenshot(page, "pt_login_failed")
-        return TaskResult.failed("M-Team 登录后未确认进入站内页面，请查看现场截图", screenshot=shot)
+        if did_totp:
+            step2_deadline = time.monotonic() + 18.0
+            while time.monotonic() < step2_deadline:
+                if _is_mteam_logged_in(page):
+                    break
+                if login_api_msgs:
+                    time.sleep(0.6)
+                    break
+                time.sleep(0.5)
+
+        if not _is_mteam_logged_in(page):
+            err_msg = _extract_mteam_error(page, login_api_msgs)
+            shot = ctx.save_screenshot(page, "mteam_login_failed")
+            if err_msg:
+                return TaskResult.need_action(
+                    f"M-Team 登录被拒绝（已暂停防锁号）：{err_msg}",
+                    action="cookie",
+                    screenshot=shot,
+                    cooldown=True,
+                )
+            cur_html = page.content()
+            if _is_gateway_error(200, cur_html):
+                return TaskResult.failed(f"{site_url} 源站临时超时 (Cloudflare 5xx)，请稍后重试", screenshot=shot)
+            return TaskResult.failed("M-Team 登录后未确认进入站内页面，请查看现场截图", screenshot=shot)
+
+        # 2. 真实浏览一次种子列表页以同时刷新 lastBrowse，并拉取最新 profile 核验时间戳
+        ctx.log.info("M-Team 登录已进入站内，访问种子列表页刷新活跃浏览时间...")
+        profile_payload = None
+        page.goto(f"{site_url}/browse", wait_until="domcontentloaded", timeout=30000)
+        time.sleep(4.5)
+
+        if profile_payload is None:
+            page.goto(f"{site_url}/usercp", wait_until="domcontentloaded", timeout=25000)
+            for _ in range(12):
+                if profile_payload is not None:
+                    break
+                time.sleep(0.5)
+
+        ctx.session.save_from_browser(br)
+        status = _parse_mteam_profile_status(profile_payload, started_at=started_at)
+        last_login = status["last_login"]
+        last_browse = status["last_browse"]
+        ctx.log.info(
+            f"M-Team 后台时间戳核验: lastLogin={last_login or '未获取'} (fresh={status['login_fresh']}), "
+            f"lastBrowse={last_browse or '未获取'} (fresh={status['browse_fresh']})"
+        )
+
+        # 如果拿到了后台时间戳，但 lastLogin 依然是旧时间，绝不假绿灯
+        if last_login and not status["login_fresh"]:
+            shot = ctx.save_screenshot(page, "mteam_lastlogin_stale")
+            return TaskResult.failed(
+                f"M-Team 未确认刷新最后登录时间（站内仍显示 lastLogin={last_login}），请查看截图",
+                screenshot=shot,
+            )
+
+        mode_note = "TOTP 双重认证" if did_totp else "账密登录"
+        ts_parts = []
+        if last_login:
+            ts_parts.append(f"最后登录 {last_login[5:16]}")
+        if last_browse:
+            ts_parts.append(f"最后浏览 {last_browse[5:16]}")
+        ts_suffix = f" · {' · '.join(ts_parts)}" if ts_parts else ""
+        slot_tag = "Camoufox · TOTP 重登" if did_totp else "Camoufox · 账密重登"
+        return TaskResult.ok(f"{site_url} 完整重登保号成功（{mode_note}）{ts_suffix}", slot_tag=slot_tag)
 
 
 def run(ctx: TaskContext) -> TaskResult:
