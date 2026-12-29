@@ -1,0 +1,139 @@
+{
+  "fields": [
+    {
+      "key": "base_url",
+      "label": "论坛地址",
+      "type": "url",
+      "required": true,
+      "default": "https://bbs.acgrip.com",
+      "placeholder": "https://bbs.acgrip.com"
+    },
+    {
+      "key": "username",
+      "label": "用户名 / 邮箱",
+      "type": "secret",
+      "required": true,
+      "group": "账号凭据"
+    },
+    {
+      "key": "password",
+      "label": "登录密码",
+      "type": "secret",
+      "required": true,
+      "group": "账号凭据"
+    },
+    {
+      "key": "enable_signin",
+      "label": "执行每日签到（DSU 签到）",
+      "type": "boolean",
+      "default": true,
+      "group": "签到与红包设置"
+    },
+    {
+      "key": "enable_redpacket",
+      "label": "自动检查并领取 30 天红包任务",
+      "type": "boolean",
+      "default": true,
+      "group": "签到与红包设置"
+    },
+    {
+      "key": "task_id",
+      "label": "红包任务 ID",
+      "type": "number",
+      "default": 1,
+      "placeholder": "1",
+      "group": "签到与红包设置",
+      "when": { "enable_redpacket": true }
+    },
+    {
+      "key": "mood",
+      "label": "签到心情",
+      "type": "select",
+      "default": "random",
+      "options": [
+        { "value": "random", "label": "随机心情" },
+        { "value": "kx", "label": "开心" },
+        { "value": "yl", "label": "慵懒" },
+        { "value": "fd", "label": "奋斗" },
+        { "value": "ch", "label": "擦汗" },
+        { "value": "wl", "label": "无聊" },
+        { "value": "ng", "label": "难过" },
+        { "value": "ym", "label": "郁闷" },
+        { "value": "nu", "label": "怒" },
+        { "value": "shuai", "label": "衰" }
+      ],
+      "group": "签到与红包设置",
+      "when": { "enable_signin": true }
+    },
+    {
+      "key": "say_mode",
+      "label": "签到留言方式",
+      "type": "select",
+      "default": "3",
+      "options": [
+        { "value": "3", "label": "不想填写（推荐）" },
+        { "value": "1", "label": "自己填写" },
+        { "value": "2", "label": "论坛快速语句" }
+      ],
+      "group": "签到与红包设置",
+      "when": { "enable_signin": true }
+    },
+    {
+      "key": "todaysay",
+      "label": "自定义留言（3~50 字，留空随机自然短语）",
+      "type": "text",
+      "required": false,
+      "placeholder": "日常签到打卡~",
+      "group": "签到与红包设置",
+      "when": { "enable_signin": true, "say_mode": "1" }
+    },
+    {
+      "key": "loginfield",
+      "label": "登录账号类型",
+      "type": "select",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "自动识别（含 @ 走邮箱，否则用户名）" },
+        { "value": "username", "label": "用户名" },
+        { "value": "email", "label": "Email" }
+      ],
+      "group": "安全提问与高级选项（可选）",
+      "collapsible": true
+    },
+    {
+      "key": "questionid",
+      "label": "安全提问",
+      "type": "select",
+      "default": "0",
+      "options": [
+        { "value": "0", "label": "未设置安全提问" },
+        { "value": "1", "label": "母亲的名字" },
+        { "value": "2", "label": "爷爷的名字" },
+        { "value": "3", "label": "父亲出生的城市" },
+        { "value": "4", "label": "您其中一位老师的名字" },
+        { "value": "5", "label": "您个人计算机的型号" },
+        { "value": "6", "label": "您最喜欢的餐馆名称" },
+        { "value": "7", "label": "驾驶执照最后四位数字" }
+      ],
+      "group": "安全提问与高级选项（可选）",
+      "collapsible": true
+    },
+    {
+      "key": "answer",
+      "label": "安全提问答案",
+      "type": "secret",
+      "required": false,
+      "group": "安全提问与高级选项（可选）",
+      "collapsible": true,
+      "when": { "questionid": ["1", "2", "3", "4", "5", "6", "7"] }
+    },
+    {
+      "key": "cookie",
+      "label": "会话 Cookie（急救兜底，平时留空）",
+      "type": "secret",
+      "required": false,
+      "group": "安全提问与高级选项（可选）",
+      "collapsible": true
+    }
+  ]
+}

@@ -75,8 +75,9 @@ def _cmd_seed_defaults(args: argparse.Namespace) -> int:
         ("job-hhpt", "憨憨 PT 签到", "hhpt", "11 7 * * *", 300, "direct", "on_fail", {"base_url": "https://hhanclub.top"}),
         ("job-pt-login", "PT 自动保号", "nexusphp_pt", "0 6 * * *", 600, "direct", "on_fail", {"site_url": "", "mode": "login_and_attend"}),
         ("job-agsvpt", "AGSV PT 签到", "nexusphp_pt", "25 6 * * *", 180, "direct", "on_fail", {"site_url": "https://www.agsvpt.com", "mode": "attend_http"}),
-        ("job-ehentai", "E-Hentai 活跃", "ehentai", "35 6 * * *", 180, "direct", "silent", {"news_url": "https://e-hentai.org/news.php"}),
+        ("job-ehentai", "E-Hentai 活跃", "ehentai", "15 8 * * *", 180, "direct", "silent", {"news_url": "https://e-hentai.org/news.php"}),
         ("job-tieba", "贴吧一键签到", "tieba", "45 6 * * *", 300, "direct", "on_fail", {}),
+        ("job-acgrip", "Anime 字幕论坛签到", "acgrip", "15 6 * * *", 300, "direct", "on_fail", {"base_url": "https://bbs.acgrip.com"}),
     ]
     created = 0
     for jid, name, pid, cron, delay, proxy_id, notify, jcfg in seeds:

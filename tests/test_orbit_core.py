@@ -52,7 +52,7 @@ def test_builtin_plugins_pass_sandbox_validation() -> None:
     repo_tasks = Path(__file__).resolve().parents[1] / "tasks"
     reg = PluginRegistry(repo_tasks)
     ids = {p.id for p in reg.list()}
-    expected = {"115_anniversary", "nodeseek", "dian115", "nexusphp_pt", "hhpt", "ehentai", "tieba"}
+    expected = {"115_anniversary", "nodeseek", "dian115", "nexusphp_pt", "hhpt", "ehentai", "tieba", "acgrip"}
     assert expected.issubset(ids)
     for pid in expected:
         res = reg.trial_run(pid)

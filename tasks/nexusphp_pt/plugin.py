@@ -12,6 +12,7 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 from parsers import (
     discover_attendance_url,
+    parse_attendance_post_form,
     parse_gazelle_stats,
     parse_magic_and_streak,
     parse_u2_showup_form,
@@ -23,7 +24,7 @@ from orbit_sdk import TaskContext, TaskResult
 META = {
     "id": "nexusphp_pt",
     "name": "NexusPHP 通用 PT 保号签到",
-    "version": "2.3.2",
+    "version": "2.4.0",
     "description": "统一支持账密自动登录（AGSV / M-Team）、会话签到遇盾自动切 Camoufox（不可躺 / PTTime / KamePT）、U2 问答签到（支持 Responses API 与 Chat Completions 视觉识图）与 Gazelle 保号（JPopsuki）。",
     "needs_browser": True,
     "default_engine": "camoufox",
@@ -70,6 +71,24 @@ def _is_cf_challenge(status_code: int, html: str) -> bool:
         return True
     low = html[:6000].lower()
     return any(h in low for h in _CF_HINTS)
+
+
+def _is_gateway_error(status_code: int, html: str) -> bool:
+    if status_code in (502, 504, 520, 521, 522, 523, 524):
+        return True
+    low = html[:6000].lower()
+    return any(
+        k in low
+        for k in (
+            "error code 522",
+            "error code 521",
+            "error code 520",
+            "error code 524",
+            "connection timed out",
+            "web server is down",
+            "bad gateway",
+        )
+    ) and "cloudflare" in low
 
 
 def _is_mteam_logged_in(page) -> bool:
@@ -146,23 +165,55 @@ def _try_http_attendance(ctx: TaskContext, site_url: str, cookies: dict[str, str
     """返回 (结果或 None, 是否遇到 CF 盾)。"""
     if not cookies:
         return None, False
-    try:
-        r_idx = ctx.http.get(f"{site_url}/index.php", cookies=cookies, headers={"Referer": f"{site_url}/"})
-        if _is_cf_challenge(r_idx.status_code, r_idx.text):
-            ctx.log.info(f"HTTP 访问 {site_url} 触发 Cloudflare 防护 (HTTP {r_idx.status_code})，准备切 Camoufox")
-            return None, True
-        if r_idx.status_code == 200 and _is_logged_in(str(r_idx.url), r_idx.text):
-            attend_url = discover_attendance_url(site_url, r_idx.text)
-            ctx.log.info(f"已验证登录态，正在访问签到入口: {attend_url}")
-            r_att = ctx.http.get(attend_url, cookies=cookies, headers={"Referer": f"{site_url}/index.php"})
-            if _is_cf_challenge(r_att.status_code, r_att.text):
+    for attempt in range(1, 3):
+        try:
+            r_idx = ctx.http.get(f"{site_url}/index.php", cookies=cookies, headers={"Referer": f"{site_url}/"})
+            if _is_gateway_error(r_idx.status_code, r_idx.text):
+                if attempt < 2:
+                    ctx.log.warning(f"{site_url} 源站临时响应异常 (HTTP {r_idx.status_code})，4s 后重试...")
+                    time.sleep(4.0)
+                    continue
+                return TaskResult.failed(f"{site_url} 源站临时不可达 (HTTP {r_idx.status_code})"), False
+            if _is_cf_challenge(r_idx.status_code, r_idx.text):
+                ctx.log.info(f"HTTP 访问 {site_url} 触发 Cloudflare 防护 (HTTP {r_idx.status_code})，准备切 Camoufox")
                 return None, True
-            if r_att.status_code == 200 and _is_logged_in(str(r_att.url), r_att.text):
-                summary = parse_magic_and_streak(r_att.text)
-                ctx.log.info(f"HTTP PT 打卡成功: {summary}")
-                return TaskResult.ok(summary, slot_tag=slot_tag), False
-    except Exception as exc:
-        ctx.log.warning(f"HTTP 访问异常，将尝试浏览器流程: {exc}")
+            if r_idx.status_code == 200 and _is_logged_in(str(r_idx.url), r_idx.text):
+                attend_url = discover_attendance_url(site_url, r_idx.text)
+                ctx.log.info(f"已验证登录态，正在访问签到入口: {attend_url}")
+                r_att = ctx.http.get(attend_url, cookies=cookies, headers={"Referer": f"{site_url}/index.php"})
+                if _is_cf_challenge(r_att.status_code, r_att.text):
+                    return None, True
+                if r_att.status_code == 200 and _is_logged_in(str(r_att.url), r_att.text):
+                    att_html = r_att.text
+                    post_form = parse_attendance_post_form(site_url, att_html)
+                    if post_form:
+                        post_url, form_fields = post_form
+                        ctx.log.info(f"检测到二次确认签到表单，正在 POST 提交: {post_url}")
+                        r_post = ctx.http.post(
+                            post_url,
+                            data=form_fields,
+                            cookies=cookies,
+                            headers={"Referer": str(r_att.url), "Origin": site_url},
+                        )
+                        if _is_cf_challenge(r_post.status_code, r_post.text):
+                            return None, True
+                        if r_post.status_code >= 400:
+                            return TaskResult.failed(f"{site_url} POST 签到提交失败 (HTTP {r_post.status_code})"), False
+                        att_html = r_post.text
+                        if parse_attendance_post_form(site_url, att_html) is not None and not any(
+                            k in att_html for k in ("今日已签到", "今天已经签到", "签到成功", "本次签到", "已连续签到")
+                        ):
+                            return TaskResult.failed(f"{site_url} POST 签到后仍停留待签到状态，请核查页面变化"), False
+                    summary = parse_magic_and_streak(att_html)
+                    ctx.log.info(f"HTTP PT 打卡成功: {summary}")
+                    return TaskResult.ok(summary, slot_tag=slot_tag), False
+            break
+        except Exception as exc:
+            if attempt < 2:
+                ctx.log.warning(f"HTTP 访问异常 ({exc})，3s 后重试...")
+                time.sleep(3.0)
+                continue
+            ctx.log.warning(f"HTTP 访问异常，将尝试浏览器流程: {exc}")
     return None, False
 
 
@@ -554,7 +605,7 @@ def _run_u2_showup(ctx: TaskContext, site_url: str) -> TaskResult:
     if remaining and "已签到" not in check_html and "已经签到" not in check_html and "回答" not in r_post.text:
         return TaskResult.failed("U2 签到提交后仍显示待签到状态，可能题目已过期，请重跑一次")
 
-    summary = parse_u2_showup_result(r_post.text + "\n" + check_html, already=False)
+    summary = parse_u2_showup_result(check_html, already=False, post_html=r_post.text)
     if vision_fallback_reason:
         summary = f"{summary} · 已回退随机（{vision_fallback_reason}）"
     ctx.log.info(f"U2 签到完成: {summary}")
@@ -592,11 +643,15 @@ def _run_mteam(ctx: TaskContext, site_url: str, username: str, password: str, to
                 btn2.click()
                 time.sleep(4.5)
 
-        if _is_mteam_logged_in(page) or "/login" not in page.url.lower():
+        if _is_mteam_logged_in(page):
             ctx.session.save_from_browser(br)
             return TaskResult.ok(f"{site_url} 保号登录成功（已完成 TOTP 双重认证）", slot_tag="Camoufox · TOTP")
+        cur_html = page.content()
+        if _is_gateway_error(200, cur_html):
+            shot = ctx.save_screenshot(page, "mteam_gateway_err")
+            return TaskResult.failed(f"{site_url} 源站临时超时 (Cloudflare 5xx)，请稍后重试", screenshot=shot)
         shot = ctx.save_screenshot(page, "pt_login_failed")
-        return TaskResult.failed("M-Team 登录后仍停留在验证页，请查看现场截图", screenshot=shot)
+        return TaskResult.failed("M-Team 登录后未确认进入站内页面，请查看现场截图", screenshot=shot)
 
 
 def run(ctx: TaskContext) -> TaskResult:
@@ -683,6 +738,17 @@ def run(ctx: TaskContext) -> TaskResult:
         time.sleep(1.8)
 
         html_now = page.content()
+        if _is_gateway_error(200, html_now):
+            ctx.log.warning(f"{site_url} 浏览器访问遇源站 5xx 抖动，5s 后刷新重试一次...")
+            time.sleep(5.0)
+            page.goto(f"{site_url}/index.php", wait_until="domcontentloaded", timeout=25000)
+            ctx.solvers.turnstile(page, timeout=35.0)
+            time.sleep(1.5)
+            html_now = page.content()
+            if _is_gateway_error(200, html_now):
+                shot = ctx.save_screenshot(page, "pt_gateway_timeout")
+                return TaskResult.failed(f"{site_url} 源站临时超时 (Cloudflare 5xx)，请稍后重试", screenshot=shot)
+
         if _is_logged_in(page.url, html_now) and page.locator("input[type='password']").count() == 0:
             attend_url = discover_attendance_url(site_url, html_now)
             ctx.log.info(f"浏览器会话有效（已过盾），正在访问签到页: {attend_url}")
@@ -691,6 +757,13 @@ def run(ctx: TaskContext) -> TaskResult:
             time.sleep(1.5)
             att_html = page.content()
             if _is_logged_in(page.url, att_html):
+                if parse_attendance_post_form(site_url, att_html):
+                    sub_btn = page.locator("form[action*='attendance'] input[type='submit'], input[value*='立即签到']").first
+                    if sub_btn.count() > 0:
+                        ctx.log.info("浏览器内点击二次确认签到按钮...")
+                        sub_btn.click()
+                        time.sleep(2.5)
+                        att_html = page.content()
                 ctx.session.save_from_browser(br)
                 summary = parse_magic_and_streak(att_html)
                 ctx.log.info(f"浏览器会话打卡成功: {summary}")
@@ -713,6 +786,9 @@ def run(ctx: TaskContext) -> TaskResult:
         user_el = page.locator("#username, input[name='username'], input[name='email']").first
         pass_el = page.locator("#password, input[name='password'], input[type='password']").first
         if user_el.count() == 0 or pass_el.count() == 0:
+            if _is_gateway_error(200, page.content()):
+                shot = ctx.save_screenshot(page, "pt_gateway_timeout")
+                return TaskResult.failed(f"{site_url} 登录页源站临时超时 (Cloudflare 5xx)，请稍后重试", screenshot=shot)
             shot = ctx.save_screenshot(page, "pt_login_form_missing")
             return TaskResult.failed(f"{site_url} 未检测到登录输入框，请查看现场截图", screenshot=shot)
 
@@ -778,6 +854,14 @@ def run(ctx: TaskContext) -> TaskResult:
         if "login" in page.url.lower():
             shot = ctx.save_screenshot(page, "pt_attend_redirect_login")
             return TaskResult.failed(f"{site_url} 访问签到页时回跳登录页，请查看现场截图", screenshot=shot)
+
+        if parse_attendance_post_form(site_url, final_html):
+            sub_btn = page.locator("form[action*='attendance'] input[type='submit'], input[value*='立即签到']").first
+            if sub_btn.count() > 0:
+                ctx.log.info("浏览器内点击二次确认签到按钮...")
+                sub_btn.click()
+                time.sleep(2.5)
+                final_html = page.content()
 
         ctx.session.save_from_browser(br)
         summary = parse_magic_and_streak(final_html)

@@ -488,12 +488,14 @@ class OrbitEngine:
             "hhpt": ".hhanclub.top",
             "ehentai": ".e-hentai.org",
             "tieba": ".baidu.com",
+            "acgrip": ".acgrip.com",
         }
         dom = domain or default_domains.get(job["plugin_id"]) or ".example.com"
-        if job["plugin_id"] == "nexusphp_pt" and job["config"].get("site_url"):
+        cfg_url = job["config"].get("site_url") or job["config"].get("base_url")
+        if not domain and job["plugin_id"] in ("nexusphp_pt", "acgrip") and cfg_url:
             from urllib.parse import urlsplit
 
-            host = urlsplit(str(job["config"]["site_url"])).hostname
+            host = urlsplit(str(cfg_url)).hostname
             if host:
                 dom = "." + host.lstrip(".")
 

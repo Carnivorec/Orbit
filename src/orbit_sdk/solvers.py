@@ -226,9 +226,13 @@ class Solvers:
         *,
         captcha_url: str = "https://captchaapi.115.com/?ac=ali_captcha&client=web&scene=login&captcha_channel=acc1",
         max_attempts: int = 8,
+        time_budget: float | None = None,
     ) -> str:
         """在当前浏览器上下文中打开阿里云拼图页，闭环拖动获取 captchaVerifyParam。"""
+        deadline = (time.monotonic() + time_budget) if time_budget else None
         for attempt in range(1, max_attempts + 1):
+            if deadline is not None and (deadline - time.monotonic()) < 10.0:
+                raise TimeoutError(f"阿里云拼图接近时间预算上限（已尝试 {attempt - 1} 次）")
             page = context.new_page()
             img_cache: dict[str, bytes] = {}
 
@@ -254,7 +258,7 @@ class Solvers:
                     captcha_url,
                     wait_until="domcontentloaded",
                     referer="https://115.com/storage/endorse/anniversary?giftView=daily",
-                    timeout=30000,
+                    timeout=20000,
                 )
                 # 必须清掉上次会话残留的 localStorage['captcha_result']，防止 0.2s 就读回过期老票据
                 page.evaluate(
@@ -263,8 +267,8 @@ class Solvers:
                         try { localStorage.removeItem('captcha_result'); } catch (e) {}
                     }"""
                 )
-                page.wait_for_selector("#aliyunCaptcha-img", state="visible", timeout=18000)
-                page.wait_for_selector("#aliyunCaptcha-puzzle", state="visible", timeout=18000)
+                page.wait_for_selector("#aliyunCaptcha-img", state="visible", timeout=12000)
+                page.wait_for_selector("#aliyunCaptcha-puzzle", state="visible", timeout=12000)
                 time.sleep(0.7)
 
                 info = page.evaluate(
@@ -289,7 +293,7 @@ class Solvers:
                 target_dx, score = _find_aliyun_gap_x(bg_bytes, pc_bytes, float(info["bg_rect"]["width"]))
                 self._log.info(f"阿里云拼图尝试 {attempt}/{max_attempts}: target_dx={target_dx:.1f}px, score={score:.3f}")
 
-                # 实时闭环拖动：读取拼图实际 CSS left 逼近目标缺口（适配非线性变速曲线）
+                # 实时闭环拖动：先小幅过冲再微调回拉，贴近真人减速手感
                 sx = float(info["slider_rect"]["x"]) + float(info["slider_rect"]["width"]) / 2.0
                 sy = float(info["slider_rect"]["y"]) + float(info["slider_rect"]["height"]) / 2.0
                 max_slider = float(info["track_rect"]["width"]) - float(info["slider_rect"]["width"])
@@ -301,28 +305,36 @@ class Solvers:
                         try { localStorage.removeItem('captcha_result'); } catch (e) {}
                     }"""
                 )
-                page.mouse.move(sx, sy)
-                time.sleep(random.uniform(0.08, 0.14))
+                page.mouse.move(sx + random.uniform(-2.0, 2.0), sy + random.uniform(-1.5, 1.5))
+                time.sleep(random.uniform(0.10, 0.18))
                 page.mouse.down()
-                time.sleep(random.uniform(0.05, 0.10))
+                time.sleep(random.uniform(0.06, 0.12))
 
                 cur_offset = 0.0
                 actual_moved = 0.0
-                for _step in range(48):
+                overshoot = random.uniform(2.5, 5.5) if target_dx < (max_slider - 8.0) else 0.0
+                aim_dx = target_dx + overshoot
+                settled_overshoot = overshoot == 0.0
+
+                for _step in range(56):
                     pc_now_x = float(page.evaluate("() => document.getElementById('aliyunCaptcha-puzzle').getBoundingClientRect().x"))
                     actual_moved = pc_now_x - init_pc_x
-                    remain = target_dx - actual_moved
+                    remain = (target_dx if settled_overshoot else aim_dx) - actual_moved
                     if abs(remain) <= 1.2:
+                        if not settled_overshoot:
+                            settled_overshoot = True
+                            time.sleep(random.uniform(0.06, 0.12))
+                            continue
                         break
-                    gain = 1.65 if abs(remain) > 25 else 1.05
-                    delta = max(-8.0, min(14.0, remain * 0.35 * gain))
+                    gain = 1.65 if abs(remain) > 25 else 0.95
+                    delta = max(-7.0, min(14.0, remain * 0.34 * gain))
                     if abs(delta) < 1.0:
                         delta = math.copysign(1.0, remain)
                     cur_offset = max(0.0, min(max_slider, cur_offset + delta))
-                    page.mouse.move(sx + cur_offset, sy + random.uniform(-1.1, 1.1))
-                    time.sleep(random.uniform(0.014, 0.028))
+                    page.mouse.move(sx + cur_offset, sy + random.uniform(-1.3, 1.3))
+                    time.sleep(random.uniform(0.015, 0.032))
 
-                time.sleep(random.uniform(0.08, 0.16))
+                time.sleep(random.uniform(0.12, 0.24))
                 page.mouse.up()
 
                 for _ in range(30):
