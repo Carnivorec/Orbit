@@ -11,7 +11,7 @@ from orbit_sdk import TaskContext, TaskResult
 META = {
     "id": "dian115",
     "name": "点115 自动签到",
-    "version": "2.0.0",
+    "version": "2.0.1",
     "description": "基于 Camoufox 过 Turnstile 登录并访问 /me/signin 完成每日签到；支持运气签到（期望收益更高，默认）与普通签到切换，带接口回执严格核验。",
     "needs_browser": True,
     "default_engine": "camoufox",
@@ -93,10 +93,24 @@ def _format_signin_receipt(
     tier = str(data.get("lucky_tier") or data.get("tier") or "").strip().lower()
     tier_cn = _TIER_LABELS.get(tier, "")
     streak = data.get("streak") or data.get("continuous_days") or data.get("days")
+    new_bal = data.get("new_balance")
+    if new_bal is not None:
+        try:
+            pts_after = f"当前 {int(new_bal):,} 积分"
+        except (TypeError, ValueError):
+            pts_after = f"当前 {new_bal} 积分"
+    mult = data.get("multiplier")
 
     if award is not None or data.get("signed") is True or payload.get("ok") is True or payload.get("success") is True:
         parts = [f"点115 {mode_label}成功"]
         if tier_cn:
+            if mult is not None:
+                try:
+                    mv = float(mult)
+                    if mv > 1.01:
+                        tier_cn = f"{tier_cn} {mv:.1f}x"
+                except (TypeError, ValueError):
+                    pass
             parts.append(tier_cn)
         if award is not None:
             try:
@@ -182,27 +196,43 @@ def run(ctx: TaskContext) -> TaskResult:
 
         page.on("response", _on_resp)
 
-        # 直接进入新版每日签到页 /me/signin
+        # 优先走 SPA 顶部签到入口切换（避免整页重新加载白屏/黑屏），找不到再直接 goto
         signin_url = f"{base_url}/me/signin"
-        ctx.log.info(f"访问点115 签到页: {signin_url}（模式={mode_label}）")
-        page.goto(signin_url, wait_until="domcontentloaded", timeout=25000)
-        ctx.solvers.turnstile(page, timeout=30.0)
-        time.sleep(2.5)
-        _dismiss_popups(page)
+        nav_link = page.locator("a.ed-checkin, a[href='/me/signin']").first
+        if nav_link.count() > 0 and nav_link.is_visible():
+            ctx.log.info(f"通过站内导航进入点115 签到页（模式={mode_label}）")
+            nav_link.click(timeout=5000)
+        else:
+            ctx.log.info(f"访问点115 签到页: {signin_url}（模式={mode_label}）")
+            page.goto(signin_url, wait_until="domcontentloaded", timeout=25000)
+            ctx.solvers.turnstile(page, timeout=30.0)
 
-        if "/login" in page.url:
-            shot = ctx.save_screenshot(page, "dian115_signin_redirect_login")
-            return TaskResult.failed("访问点115 签到页跳回登录页，请检查现场截图", screenshot=shot)
+        # 显式等待 Vue SPA 渲染出签到按钮或已签到状态（最长 22s，中途黑屏超时刷新一次）
+        target_btn = page.locator(f"button.signin-mode:has-text('{mode_label}'), button:has-text('{mode_label}')").first
+        reloaded = False
+        wait_deadline = time.monotonic() + 22.0
+        page_txt = ""
+        while time.monotonic() < wait_deadline:
+            _dismiss_popups(page)
+            if "/login" in page.url:
+                shot = ctx.save_screenshot(page, "dian115_signin_redirect_login")
+                return TaskResult.failed("访问点115 签到页跳回登录页，请检查现场截图", screenshot=shot)
+            if target_btn.count() > 0 and target_btn.first.is_visible():
+                page_txt = page.locator("body").inner_text()
+                break
+            page_txt = page.locator("body").inner_text()
+            if any(h in page_txt.lower() for h in _ALREADY_HINTS):
+                break
+            if not reloaded and len(page_txt.strip()) < 20 and (wait_deadline - time.monotonic()) < 12.0:
+                reloaded = True
+                ctx.log.warn("点115 签到页渲染较慢，刷新一次等待组件加载...")
+                page.goto(signin_url, wait_until="domcontentloaded", timeout=25000)
+                ctx.solvers.turnstile(page, timeout=25.0)
+            time.sleep(0.5)
 
-        page_txt = page.locator("body").inner_text()
         pts_before = _extract_points(page_txt)
 
-        # 定位模式按钮（button.signin-mode）
-        target_btn = page.locator(f"button.signin-mode:has-text('{mode_label}')").first
-        if target_btn.count() == 0:
-            target_btn = page.locator(f"button:has-text('{mode_label}')").first
-        if target_btn.count() == 0:
-            # 兜底：检查页面是否已显示今日已签到
+        if target_btn.count() == 0 or not target_btn.first.is_visible():
             if any(h in page_txt.lower() for h in _ALREADY_HINTS):
                 return TaskResult.ok(f"点115 今日已签到（{pts_before or '已核实'}）", slot_tag="Camoufox")
             shot = ctx.save_screenshot(page, "dian115_signin_btn_missing")
