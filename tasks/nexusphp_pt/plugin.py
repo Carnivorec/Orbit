@@ -25,7 +25,7 @@ from orbit_sdk import TaskContext, TaskResult
 META = {
     "id": "nexusphp_pt",
     "name": "NexusPHP 通用 PT 保号签到",
-    "version": "2.5.0",
+    "version": "2.5.1",
     "description": "统一支持账密自动登录（AGSV / M-Team）、会话签到遇盾自动切 Camoufox（不可躺 / PTTime / KamePT）、U2 问答签到（支持 Responses API 与 Chat Completions 视觉识图）与 Gazelle 保号（JPopsuki）。",
     "needs_browser": True,
     "default_engine": "camoufox",
@@ -716,7 +716,8 @@ def _run_mteam(ctx: TaskContext, site_url: str, username: str, password: str, to
                     j = resp.json()
                     if isinstance(j, dict) and str(j.get("code") or "0") != "0":
                         msg = str(j.get("message") or j.get("msg") or "").strip()
-                        if msg:
+                        # 第一步账密通过后服务端返回“需要兩步驗證”属于正常引导，不视为登录失败
+                        if msg and not any(k in msg for k in ("需要兩步", "需要两步", "需要二步", "需要二次", "OTP", "otp")):
                             login_api_msgs.append(msg)
                 except Exception:
                     pass
@@ -774,6 +775,7 @@ def _run_mteam(ctx: TaskContext, site_url: str, username: str, password: str, to
                     )
                 otp_code = ctx.solvers.totp(totp_secret)
                 ctx.log.info("检测到 M-Team 双重验证界面，已生成并提交 6 位 TOTP 验证码")
+                login_api_msgs.clear()
                 otp_locator.first.fill(otp_code)
                 btn2 = page.locator(
                     "button:has-text('登 錄'), button:has-text('登录'), button:has-text('登入'), button:has-text('確認'), button:has-text('确认'), button[type='submit'], input[type='submit']"
