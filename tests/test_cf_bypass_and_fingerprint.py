@@ -508,3 +508,19 @@ def test_nodeseek_http_detects_html_challenge_cleanly() -> None:
     assert ok is False
     assert need_browser is True
     assert "Cloudflare" in msg
+
+    class ExpiredCurl:
+        def post(self, *_args: Any, **_kwargs: Any) -> Any:
+            return SimpleNamespace(
+                status_code=500,
+                text='{"message":"USER NOT FOUND","status":404,"success":false}',
+                json=lambda: {"message": "USER NOT FOUND", "status": 404, "success": False},
+            )
+
+        def close(self) -> None:
+            pass
+
+    ok2, msg2, need_br2 = ns._try_http_attendance(SimpleNamespace(curl_session=lambda: ExpiredCurl()), {"session": "old"}, False)
+    assert ok2 is False
+    assert need_br2 is True
+    assert "USER NOT FOUND" in msg2
