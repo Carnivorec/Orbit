@@ -77,12 +77,11 @@ def _is_page_logged_in(page) -> bool:
         return bool(
             page.evaluate(
                 """() => {
-                    if (window.__config__ && window.__config__.user) return true;
+                    if (!document.querySelector('#nsk-head')) return false;
                     const hasSignInLink = Array.from(document.querySelectorAll('a')).some(
                         (a) => (a.getAttribute('href') || '').includes('signIn')
                     );
-                    if (hasSignInLink) return false;
-                    return Boolean(document.querySelector('#nsk-body-right .user-card, .head-user, a[href*="/notification"]'));
+                    return !hasSignInLink;
                 }"""
             )
         )
