@@ -116,24 +116,25 @@ def _login_in_browser(ctx: TaskContext, page, account: str, password: str, totp_
     page.on("response", _on_resp)
     try:
         page.goto(f"{BASE_URL}/signIn.html", wait_until="domcontentloaded", timeout=25000)
-        # 第一道：若打开 signIn.html 触发了 Cloudflare 全屏盾，先将其通过以进入真实登录页
-        if not ctx.solvers.turnstile(page, timeout=50.0):
-            shot = ctx.save_screenshot(page, "turnstile_login_gate_timeout")
-            return False, TaskResult.failed("NodeSeek 登录页前置 Cloudflare 验证超时", screenshot=shot)
-
-        # 等待 Vue 异步挂载出登录输入框与表单内嵌 Turnstile 组件
+        # 若打开 signIn.html 先撞上门卫全屏盾（此时无 #stacked-email），先过门卫全屏盾；若直接进了登录页则先填表再过表单盾
         try:
-            page.wait_for_selector("#stacked-email", state="visible", timeout=18000)
+            page.wait_for_selector("#stacked-email", state="visible", timeout=4000)
         except Exception:
-            shot = ctx.save_screenshot(page, "signin_form_missing")
-            return False, TaskResult.failed("NodeSeek 登录表单未渲染，请检查现场截图", screenshot=shot)
+            if not ctx.solvers.turnstile(page, timeout=50.0):
+                shot = ctx.save_screenshot(page, "turnstile_login_gate_timeout")
+                return False, TaskResult.failed("NodeSeek 登录页前置 Cloudflare 验证超时", screenshot=shot)
+            try:
+                page.wait_for_selector("#stacked-email", state="visible", timeout=18000)
+            except Exception:
+                shot = ctx.save_screenshot(page, "signin_form_missing")
+                return False, TaskResult.failed("NodeSeek 登录表单未渲染，请检查现场截图", screenshot=shot)
 
         page.locator("#stacked-email").click()
         page.fill("#stacked-email", account)
         page.locator("#stacked-password").click()
         page.fill("#stacked-password", password)
 
-        # 第二道：通过登录表单内部的内嵌 Turnstile（若第一道已顺带完成则会立即返回 True）
+        # 通过登录表单内部的内嵌 Turnstile
         if not ctx.solvers.turnstile(page, timeout=50.0):
             shot = ctx.save_screenshot(page, "turnstile_login_timeout")
             return False, TaskResult.failed("NodeSeek 登录表单 Turnstile 超时", screenshot=shot)
@@ -148,7 +149,7 @@ def _login_in_browser(ctx: TaskContext, page, account: str, password: str, totp_
                 return True, None
             if signin_api_res:
                 latest = signin_api_res[-1]
-                if latest.get("need2FA") or page.locator("#2fa").count() > 0:
+                if latest.get("need2FA") or page.locator("[id='2fa']").count() > 0:
                     if not totp_secret:
                         return False, TaskResult.need_action(
                             "NodeSeek 账号开启了二步验证（2FA），请在实例设置填写 TOTP 密钥或在急救面板导入最新 Cookie",
@@ -157,8 +158,8 @@ def _login_in_browser(ctx: TaskContext, page, account: str, password: str, totp_
                         )
                     code = ctx.solvers.totp(totp_secret)
                     ctx.log.info("检测到 NodeSeek 2FA 验证框，已生成并提交 6 位 TOTP 动态码")
-                    page.wait_for_selector("#2fa", state="visible", timeout=8000)
-                    page.fill("#2fa", code)
+                    page.wait_for_selector("[id='2fa']", state="visible", timeout=8000)
+                    page.fill("[id='2fa']", code)
                     signin_api_res.clear()
                     page.locator(btn_sel).first.click()
                     for _ in range(16):
