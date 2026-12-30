@@ -70,18 +70,14 @@ def _try_http_attendance(ctx: TaskContext, cookies: dict[str, str], random_flag:
         sess.close()
 
 
-def _is_page_logged_in(page) -> bool:
-    if "signIn" in (page.url or ""):
-        return False
+def _is_cf_gate_active(page) -> bool:
     try:
         return bool(
             page.evaluate(
                 """() => {
-                    if (!document.querySelector('#nsk-head')) return false;
-                    const hasSignInLink = Array.from(document.querySelectorAll('a')).some(
-                        (a) => (a.getAttribute('href') || '').includes('signIn')
-                    );
-                    return !hasSignInLink;
+                    const t = (document.title || '').toLowerCase();
+                    if (t.startsWith('just a moment') || t.startsWith('请稍候') || t.startsWith('checking your browser')) return true;
+                    return Boolean(document.querySelector('#challenge-running, #cf-challenge-running'));
                 }"""
             )
         )
@@ -115,15 +111,20 @@ def _login_in_browser(ctx: TaskContext, page, account: str, password: str, totp_
     page.on("response", _on_resp)
     try:
         page.goto(f"{BASE_URL}/signIn.html", wait_until="domcontentloaded", timeout=25000)
-        # 若打开 signIn.html 先撞上门卫全屏盾（此时无 #stacked-email），先过门卫全屏盾；若直接进了登录页则先填表再过表单盾
+        time.sleep(1.2)
+        if _is_cf_gate_active(page):
+            if not ctx.solvers.turnstile(page, timeout=50.0):
+                shot = ctx.save_screenshot(page, "turnstile_login_gate_timeout")
+                return False, TaskResult.failed("NodeSeek 登录页前置 Cloudflare 验证超时", screenshot=shot)
+
         try:
-            page.wait_for_selector("#stacked-email", state="visible", timeout=4000)
+            page.wait_for_selector("#stacked-email", state="visible", timeout=18000)
         except Exception:
             if not ctx.solvers.turnstile(page, timeout=50.0):
                 shot = ctx.save_screenshot(page, "turnstile_login_gate_timeout")
                 return False, TaskResult.failed("NodeSeek 登录页前置 Cloudflare 验证超时", screenshot=shot)
             try:
-                page.wait_for_selector("#stacked-email", state="visible", timeout=18000)
+                page.wait_for_selector("#stacked-email", state="visible", timeout=15000)
             except Exception:
                 shot = ctx.save_screenshot(page, "signin_form_missing")
                 return False, TaskResult.failed("NodeSeek 登录表单未渲染，请检查现场截图", screenshot=shot)
@@ -142,12 +143,17 @@ def _login_in_browser(ctx: TaskContext, page, account: str, password: str, totp_
         signin_api_res.clear()
         page.locator(btn_sel).first.click()
 
-        for _ in range(20):
+        for _ in range(22):
             time.sleep(0.8)
-            if _is_page_logged_in(page):
-                return True, None
             if signin_api_res:
                 latest = signin_api_res[-1]
+                if latest.get("success") and not latest.get("need2FA"):
+                    ctx.log.info("NodeSeek 账密登录接口验证成功")
+                    time.sleep(1.5)
+                    if "signIn" in (page.url or ""):
+                        page.goto(f"{BASE_URL}/board", wait_until="domcontentloaded", timeout=25000)
+                        time.sleep(1.5)
+                    return True, None
                 if latest.get("need2FA") or page.locator("[id='2fa']").count() > 0:
                     if not totp_secret:
                         return False, TaskResult.need_action(
@@ -161,12 +167,18 @@ def _login_in_browser(ctx: TaskContext, page, account: str, password: str, totp_
                     page.fill("[id='2fa']", code)
                     signin_api_res.clear()
                     page.locator(btn_sel).first.click()
-                    for _ in range(16):
+                    for _ in range(18):
                         time.sleep(0.8)
-                        if _is_page_logged_in(page):
-                            return True, None
-                        if signin_api_res and not signin_api_res[-1].get("success"):
-                            err_2fa = signin_api_res[-1].get("message") or "2FA 验证未通过"
+                        if signin_api_res:
+                            res2 = signin_api_res[-1]
+                            if res2.get("success"):
+                                ctx.log.info("NodeSeek 2FA 二步验证通过")
+                                time.sleep(1.5)
+                                if "signIn" in (page.url or ""):
+                                    page.goto(f"{BASE_URL}/board", wait_until="domcontentloaded", timeout=25000)
+                                    time.sleep(1.5)
+                                return True, None
+                            err_2fa = res2.get("message") or "2FA 验证未通过"
                             return False, TaskResult.need_action(
                                 f"NodeSeek 二步验证失败（已暂停防锁号）：{err_2fa}",
                                 action="cookie",
@@ -183,13 +195,13 @@ def _login_in_browser(ctx: TaskContext, page, account: str, password: str, totp_
                             cooldown=True,
                         )
                     break
+            elif "signIn" not in (page.url or ""):
+                return True, None
 
-        if _is_page_logged_in(page):
-            return True, None
         alert_txt = ""
         try:
-            if page.locator(".msc-content").count() > 0:
-                alert_txt = (page.locator(".msc-content").first.inner_text() or "").strip()
+            if page.locator(".msc-content, .msc-body, .msc-title").count() > 0:
+                alert_txt = (page.locator(".msc-content, .msc-body, .msc-title").first.inner_text() or "").strip()
         except Exception:
             pass
         detail = f"（提示：{alert_txt[:60]}）" if alert_txt else ""
@@ -240,19 +252,13 @@ def run(ctx: TaskContext) -> TaskResult:
             shot = ctx.save_screenshot(page, "turnstile_timeout")
             return TaskResult.failed("Cloudflare Turnstile 验证超时（建议检查代理出口）", screenshot=shot)
 
-        time.sleep(2.5)
-        if not _is_page_logged_in(page):
-            ok_login, err_res = _login_in_browser(ctx, page, account, password, totp_secret)
-            if not ok_login:
-                return err_res
-
-        ctx.session.save_from_browser(br)
+        time.sleep(2.0)
         res = _post_attendance_in_page(page, random_flag)
         ctx.log.info(f"浏览器内签到响应: HTTP {res['status']} {res['text'][:120]}")
 
-        # 若旧 Cookie 看似存在但服务端判定会话失效（如 USER NOT FOUND），自动补走一次账密重登再重试签到
+        # 若服务端判定会话未登录或已失效（如 USER NOT FOUND），直接走账密自动重登并补发签到
         low = str(res.get("text") or "").lower()
-        if any(k in low for k in AUTH_EXPIRED_MARKERS) and account and password:
+        if any(k in low for k in AUTH_EXPIRED_MARKERS) or "signIn" in (page.url or ""):
             ok_login, err_res = _login_in_browser(ctx, page, account, password, totp_secret)
             if not ok_login:
                 return err_res
@@ -260,6 +266,8 @@ def run(ctx: TaskContext) -> TaskResult:
             res = _post_attendance_in_page(page, random_flag)
             ctx.log.info(f"重登后签到响应: HTTP {res['status']} {res['text'][:120]}")
             low = str(res.get("text") or "").lower()
+        else:
+            ctx.session.save_from_browser(br)
 
         body_txt = page.locator("body").inner_text()
         m_drum = re.search(r"鸡腿\s*(\d+)", body_txt)
