@@ -10,8 +10,8 @@ from orbit_sdk import TaskContext, TaskResult
 META = {
     "id": "nodeseek",
     "name": "NodeSeek 每日签到",
-    "version": "2.2.1",
-    "description": "优先 curl_cffi 复用 Cookie 签到；遇 CF 盾或过期时自动拉起 Camoufox 过 Turnstile 并在页面内完成登录与签到。",
+    "version": "2.3.0",
+    "description": "优先 curl_cffi 复用 Cookie 签到；遇 CF 盾或过期时自动拉起 Camoufox 过 Turnstile 并在页面内完成登录（支持 2FA TOTP）与签到。",
     "needs_browser": True,
     "default_engine": "camoufox",
     "default_cron": "0 6 * * *",
@@ -21,6 +21,7 @@ META = {
         {"key": "random_reward", "label": "随机鸡腿模式", "type": "boolean", "default": False},
         {"key": "account", "label": "账号 / 邮箱", "type": "secret", "required": False},
         {"key": "password", "label": "登录密码", "type": "secret", "required": False},
+        {"key": "totp_secret", "label": "二步验证 TOTP 密钥（可选）", "type": "secret", "required": False},
         {"key": "cookie", "label": "会话 Cookie（可选）", "type": "secret", "required": False},
     ],
 }
@@ -76,13 +77,12 @@ def _is_page_logged_in(page) -> bool:
         return bool(
             page.evaluate(
                 """() => {
+                    if (window.__config__ && window.__config__.user) return true;
                     const hasSignInLink = Array.from(document.querySelectorAll('a')).some(
                         (a) => (a.getAttribute('href') || '').includes('signIn')
                     );
                     if (hasSignInLink) return false;
-                    return Boolean(
-                        document.querySelector('a[href*="/space/"], a[href*="/notification"], .user-card, .avatar')
-                    );
+                    return Boolean(document.querySelector('#nsk-body-right .user-card, .head-user, a[href*="/notification"]'));
                 }"""
             )
         )
@@ -90,34 +90,116 @@ def _is_page_logged_in(page) -> bool:
         return False
 
 
-def _login_in_browser(ctx: TaskContext, page, account: str, password: str):
+def _login_in_browser(ctx: TaskContext, page, account: str, password: str, totp_secret: str = ""):
     if not account or not password:
-        return False, TaskResult.need_action("NodeSeek 会话失效且未配置账号密码", action="cookie", cooldown=True)
+        return False, TaskResult.need_action("NodeSeek 会话失效且未配置账号密码，请在急救面板导入最新 Cookie", action="cookie", cooldown=True)
     ctx.log.info("NodeSeek 会话未登录或已过期，正在打开登录页自动重新登录...")
-    page.goto(f"{BASE_URL}/signIn.html", wait_until="domcontentloaded", timeout=25000)
+
+    signin_api_res: list[dict] = []
+
+    def _on_resp(resp) -> None:
+        if "/api/account/signIn" in (resp.url or ""):
+            try:
+                data = resp.json()
+                if isinstance(data, dict):
+                    signin_api_res.append(
+                        {
+                            "status": resp.status,
+                            "success": bool(data.get("success")),
+                            "need2FA": bool(data.get("need2FA")),
+                            "message": str(data.get("message") or data.get("error") or ""),
+                        }
+                    )
+            except Exception:
+                signin_api_res.append({"status": resp.status, "success": False, "need2FA": False, "message": f"HTTP {resp.status}"})
+
+    page.on("response", _on_resp)
     try:
-        page.wait_for_selector("#stacked-email", state="visible", timeout=15000)
-    except Exception:
-        pass
-    if page.locator("#stacked-email").count() > 0:
+        page.goto(f"{BASE_URL}/signIn.html", wait_until="domcontentloaded", timeout=25000)
+        # 第一道：若打开 signIn.html 触发了 Cloudflare 全屏盾，先将其通过以进入真实登录页
+        if not ctx.solvers.turnstile(page, timeout=50.0):
+            shot = ctx.save_screenshot(page, "turnstile_login_gate_timeout")
+            return False, TaskResult.failed("NodeSeek 登录页前置 Cloudflare 验证超时", screenshot=shot)
+
+        # 等待 Vue 异步挂载出登录输入框与表单内嵌 Turnstile 组件
+        try:
+            page.wait_for_selector("#stacked-email", state="visible", timeout=18000)
+        except Exception:
+            shot = ctx.save_screenshot(page, "signin_form_missing")
+            return False, TaskResult.failed("NodeSeek 登录表单未渲染，请检查现场截图", screenshot=shot)
+
+        page.locator("#stacked-email").click()
         page.fill("#stacked-email", account)
+        page.locator("#stacked-password").click()
         page.fill("#stacked-password", password)
-    if not ctx.solvers.turnstile(page, timeout=50.0):
-        shot = ctx.save_screenshot(page, "turnstile_login_timeout")
-        return False, TaskResult.failed("NodeSeek 登录页 Turnstile 超时", screenshot=shot)
-    if page.locator("#stacked-email").count() > 0:
-        if not (page.input_value("#stacked-email") or "").strip():
-            page.fill("#stacked-email", account)
-            page.fill("#stacked-password", password)
-        page.locator("button[type='submit']").first.click()
-        for _ in range(16):
+
+        # 第二道：通过登录表单内部的内嵌 Turnstile（若第一道已顺带完成则会立即返回 True）
+        if not ctx.solvers.turnstile(page, timeout=50.0):
+            shot = ctx.save_screenshot(page, "turnstile_login_timeout")
+            return False, TaskResult.failed("NodeSeek 登录表单 Turnstile 超时", screenshot=shot)
+
+        btn_sel = "#login-panel button.pure-button, #login-panel button[type='submit'], button.pure-button[type='submit']"
+        signin_api_res.clear()
+        page.locator(btn_sel).first.click()
+
+        for _ in range(20):
             time.sleep(0.8)
             if _is_page_logged_in(page):
                 return True, None
-    if _is_page_logged_in(page):
-        return True, None
-    shot = ctx.save_screenshot(page, "login_failed")
-    return False, TaskResult.failed("NodeSeek 登录未成功，请检查现场截图", screenshot=shot)
+            if signin_api_res:
+                latest = signin_api_res[-1]
+                if latest.get("need2FA") or page.locator("#2fa").count() > 0:
+                    if not totp_secret:
+                        return False, TaskResult.need_action(
+                            "NodeSeek 账号开启了二步验证（2FA），请在实例设置填写 TOTP 密钥或在急救面板导入最新 Cookie",
+                            action="cookie",
+                            cooldown=True,
+                        )
+                    code = ctx.solvers.totp(totp_secret)
+                    ctx.log.info("检测到 NodeSeek 2FA 验证框，已生成并提交 6 位 TOTP 动态码")
+                    page.wait_for_selector("#2fa", state="visible", timeout=8000)
+                    page.fill("#2fa", code)
+                    signin_api_res.clear()
+                    page.locator(btn_sel).first.click()
+                    for _ in range(16):
+                        time.sleep(0.8)
+                        if _is_page_logged_in(page):
+                            return True, None
+                        if signin_api_res and not signin_api_res[-1].get("success"):
+                            err_2fa = signin_api_res[-1].get("message") or "2FA 验证未通过"
+                            return False, TaskResult.need_action(
+                                f"NodeSeek 二步验证失败（已暂停防锁号）：{err_2fa}",
+                                action="cookie",
+                                cooldown=True,
+                            )
+                    break
+                if not latest.get("success"):
+                    err_msg = latest.get("message") or "登录接口返回失败"
+                    ctx.log.warn(f"NodeSeek 登录接口返回: {err_msg}")
+                    if any(k in err_msg for k in ("密码", "不存在", "封禁", "锁定", "频繁", "限制")):
+                        return False, TaskResult.need_action(
+                            f"NodeSeek 登录被拒绝（已暂停防锁号）：{err_msg}",
+                            action="cookie",
+                            cooldown=True,
+                        )
+                    break
+
+        if _is_page_logged_in(page):
+            return True, None
+        alert_txt = ""
+        try:
+            if page.locator(".msc-content").count() > 0:
+                alert_txt = (page.locator(".msc-content").first.inner_text() or "").strip()
+        except Exception:
+            pass
+        detail = f"（提示：{alert_txt[:60]}）" if alert_txt else ""
+        shot = ctx.save_screenshot(page, "login_failed")
+        return False, TaskResult.failed(f"NodeSeek 登录未成功{detail}，请检查现场截图", screenshot=shot)
+    finally:
+        try:
+            page.remove_listener("response", _on_resp)
+        except Exception:
+            pass
 
 
 def _post_attendance_in_page(page, random_flag: bool) -> dict:
@@ -149,6 +231,7 @@ def run(ctx: TaskContext) -> TaskResult:
 
     account = ctx.secrets.get("account", "").strip()
     password = ctx.secrets.get("password", "").strip()
+    totp_secret = ctx.secrets.get("totp_secret", "").strip()
     ctx.log.warning(f"纯 HTTP 未通过 ({msg})，切换 Camoufox 过 Turnstile 并在浏览器内签到")
 
     with ctx.browser(engine="camoufox") as br:
@@ -159,7 +242,7 @@ def run(ctx: TaskContext) -> TaskResult:
 
         time.sleep(2.5)
         if not _is_page_logged_in(page):
-            ok_login, err_res = _login_in_browser(ctx, page, account, password)
+            ok_login, err_res = _login_in_browser(ctx, page, account, password, totp_secret)
             if not ok_login:
                 return err_res
 
@@ -170,7 +253,7 @@ def run(ctx: TaskContext) -> TaskResult:
         # 若旧 Cookie 看似存在但服务端判定会话失效（如 USER NOT FOUND），自动补走一次账密重登再重试签到
         low = str(res.get("text") or "").lower()
         if any(k in low for k in AUTH_EXPIRED_MARKERS) and account and password:
-            ok_login, err_res = _login_in_browser(ctx, page, account, password)
+            ok_login, err_res = _login_in_browser(ctx, page, account, password, totp_secret)
             if not ok_login:
                 return err_res
             ctx.session.save_from_browser(br)
