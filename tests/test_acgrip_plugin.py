@@ -213,7 +213,7 @@ def _make_ctx(
         secrets=secrets if secrets is not None else {"username": "Carnivore", "password": "secret-password"},
         session=store,
         log=log,
-        curl_session=lambda impersonate="chrome124": fake_curl,
+        curl_session=lambda impersonate=None: fake_curl,
     )
     return ctx, store, log
 

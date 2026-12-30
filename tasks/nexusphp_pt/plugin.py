@@ -25,7 +25,7 @@ from orbit_sdk import TaskContext, TaskResult
 META = {
     "id": "nexusphp_pt",
     "name": "NexusPHP 通用 PT 保号签到",
-    "version": "2.5.1",
+    "version": "2.5.2",
     "description": "统一支持账密自动登录（AGSV / M-Team）、会话签到遇盾自动切 Camoufox（不可躺 / PTTime / KamePT）、U2 问答签到（支持 Responses API 与 Chat Completions 视觉识图）与 Gazelle 保号（JPopsuki）。",
     "needs_browser": True,
     "default_engine": "camoufox",
@@ -246,8 +246,9 @@ def _run_keepalive(ctx: TaskContext, site_url: str) -> TaskResult:
     # 优先纯 HTTP Gazelle/JPopsuki 账密登录（免开浏览器，带 keeplogged=1 持久化会话）
     if not need_browser and username and password:
         login_url = f"{site_url}/login.php"
+        eff_ua = str(ctx.http.headers.get("User-Agent") or ctx.user_agent)
         headers = {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            "User-Agent": eff_ua,
             "Referer": login_url,
             "Origin": site_url,
         }

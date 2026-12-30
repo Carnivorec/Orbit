@@ -93,6 +93,230 @@ def _human_move_curve(page: Any, start_x: float, start_y: float, target_x: float
     page.mouse.click(target_x, target_y)
 
 
+_CHALLENGE_STATE_JS = """() => {
+    const titleRaw = (document.title || '').trim();
+    const title = titleRaw.toLowerCase();
+    const fullText = document.body?.innerText || '';
+    const fullLen = fullText.length;
+    const bodyTxt = fullText.slice(0, 1200);
+    const bodyLow = bodyTxt.toLowerCase();
+
+    const collectInputs = (root, depth = 0) => {
+        if (!root || !root.querySelectorAll || depth > 5) return [];
+        const found = Array.from(
+            root.querySelectorAll('input[name="cf-turnstile-response"], input[id^="cf-chl-widget-"][id$="_response"]')
+        );
+        for (const el of root.querySelectorAll('*')) {
+            if (el.shadowRoot) {
+                found.push(...collectInputs(el.shadowRoot, depth + 1));
+            }
+        }
+        return found;
+    };
+
+    const inputs = collectInputs(document);
+    const tokenLen = inputs.reduce((m, el) => Math.max(m, (el.value || '').trim().length), 0);
+
+    const hasInterstitialDom = Boolean(
+        document.querySelector('#challenge-running, #cf-challenge-running, #challenge-error-title, script[src*="orchestrate/chl_page"]') ||
+        (typeof window._cf_chl_opt === 'object' && window._cf_chl_opt !== null)
+    );
+    const hasTurnstileDom = inputs.length > 0 || Boolean(
+        document.querySelector(
+            '#turnstile-wrapper, #cf-turnstile, .cf-turnstile, [data-sitekey]:not(.g-recaptcha):not(.h-captcha), script[src*="challenges.cloudflare.com/turnstile"], iframe[src*="challenges.cloudflare.com"]'
+        )
+    );
+    const hasCfStructure = Boolean(
+        document.querySelector('script[src*="/cdn-cgi/"], form[action*="/cdn-cgi/"], #cf-wrapper, #cf-error-details, .cf-error-overview, [id^="cf-chl-"]') ||
+        typeof window.__CF$cv$params !== 'undefined'
+    );
+
+    const isChallengeTitle =
+        title.startsWith('just a moment') ||
+        title.startsWith('请稍候') ||
+        title.startsWith('正在进行安全验证') ||
+        title.startsWith('checking your browser') ||
+        title.startsWith('verify you are human') ||
+        title.startsWith('please wait');
+
+    const hasChallengePhrase =
+        bodyTxt.includes('正在进行安全验证') ||
+        bodyTxt.includes('请验证您是真人') ||
+        bodyLow.includes('verify you are human') ||
+        bodyLow.includes('checking your browser') ||
+        bodyLow.includes('enable javascript and cookies to continue') ||
+        bodyLow.includes('please complete the captcha');
+
+    // 防止论坛/PT 站长正文帖子标题碰巧包含提示词被误判为全屏盾
+    const isChallengeBody = hasChallengePhrase && (hasInterstitialDom || hasTurnstileDom || hasCfStructure || fullLen < 1000);
+
+    const hasCfBlockPageSignals = Boolean(
+        document.querySelector('#cf-wrapper, #cf-error-details, .cf-error-overview') ||
+        (fullLen < 4000 && bodyLow.includes('cloudflare') && (bodyLow.includes('ray id') || bodyLow.includes('performance & security by cloudflare'))) ||
+        ((title.startsWith('access denied') || title.startsWith('attention required')) && bodyLow.includes('cloudflare'))
+    );
+
+    const isHardBlock =
+        !hasInterstitialDom &&
+        !hasTurnstileDom &&
+        !isChallengeBody &&
+        hasCfBlockPageSignals &&
+        (
+            bodyLow.includes('sorry, you have been blocked') ||
+            bodyLow.includes('you have been blocked') ||
+            bodyLow.includes('error 1020') ||
+            bodyLow.includes('your ip address has been banned') ||
+            bodyLow.includes('not authorized') ||
+            title.startsWith('access denied') ||
+            title.startsWith('attention required')
+        );
+
+    const isHiddenChain = (el) => {
+        let cur = el;
+        while (cur && cur.nodeType === 1) {
+            const st = window.getComputedStyle ? window.getComputedStyle(cur) : null;
+            if (st && (st.display === 'none' || st.visibility === 'hidden')) return true;
+            cur = cur.parentElement;
+        }
+        return false;
+    };
+
+    const hasVisibleAnc = (el) => {
+        if (!el || !el.parentElement || isHiddenChain(el.parentElement)) return false;
+        let cur = el.parentElement;
+        for (let i = 0; i < 5 && cur; i++) {
+            const tag = (cur.tagName || '').toUpperCase();
+            if (tag === 'BODY' || tag === 'HTML') break;
+            if (cur.getBoundingClientRect && cur.getBoundingClientRect().width >= 180) return true;
+            cur = cur.parentElement;
+        }
+        return false;
+    };
+
+    const hasActiveTurnstile =
+        inputs.some((inp) => hasVisibleAnc(inp)) ||
+        Array.from(
+            document.querySelectorAll(
+                '#turnstile-wrapper, #cf-turnstile, .cf-turnstile, [data-sitekey]:not(.g-recaptcha):not(.h-captcha), iframe[src*="challenges.cloudflare.com"]'
+            )
+        ).some((el) => !isHiddenChain(el) && el.getBoundingClientRect().width >= 180);
+
+    const isChallenge = !isHardBlock && (isChallengeTitle || isChallengeBody || hasInterstitialDom);
+    return { isChallenge, isHardBlock, hasTurnstileDom, hasActiveTurnstile, inputCount: inputs.length, tokenLen };
+}"""
+
+_TURNSTILE_BOX_JS = """(allowSizeScan) => {
+    const settleRect = (el) => {
+        try {
+            const r0 = el.getBoundingClientRect();
+            const vh = window.innerHeight || 860;
+            if ((r0.top < 0 || r0.bottom > vh) && el.scrollIntoView) {
+                el.scrollIntoView({ block: 'center', inline: 'nearest' });
+            }
+        } catch (e) {}
+        return el.getBoundingClientRect();
+    };
+
+    const isTurnstileMount = (el) => {
+        if (!el || !el.matches) return false;
+        try {
+            return el.matches('#turnstile-wrapper, #cf-turnstile, .cf-turnstile, [data-sitekey]:not(.g-recaptcha):not(.h-captcha)');
+        } catch (e) {
+            return false;
+        }
+    };
+
+    const isUnsafeFormAncestor = (el) => {
+        const tag = (el.tagName || '').toUpperCase();
+        if (tag === 'BODY' || tag === 'HTML' || tag === 'MAIN' || tag === 'FORM') return true;
+        if (el.querySelector && el.querySelector('h1, h2')) return true;
+        if (el.querySelector && el.querySelector('input:not([type="hidden"]), button, select, textarea')) return true;
+        if (((el.innerText || '').trim()).length >= 40) return true;
+        return false;
+    };
+
+    const collectInputs = (root, depth = 0) => {
+        if (!root || !root.querySelectorAll || depth > 5) return [];
+        const found = Array.from(
+            root.querySelectorAll('input[name="cf-turnstile-response"], input[id^="cf-chl-widget-"][id$="_response"]')
+        );
+        for (const el of root.querySelectorAll('*')) {
+            if (el.shadowRoot) {
+                found.push(...collectInputs(el.shadowRoot, depth + 1));
+            }
+        }
+        return found;
+    };
+
+    const inputs = collectInputs(document);
+
+    // 策略 2a：Turnstile hidden input 外层有明确渲染高度的专属容器（严禁越级爬到含可见表单控件的 <form>）
+    for (const inp of inputs) {
+        let cur = inp.parentElement;
+        for (let i = 0; i < 6 && cur; i++) {
+            if (isUnsafeFormAncestor(cur)) break;
+            const r = settleRect(cur);
+            if (r.width >= 200 && r.width <= 500 && r.height >= 48 && r.height <= 130 && r.x >= 0 && r.y >= 0) {
+                return { x: r.x, y: r.y, width: Math.min(r.width, 300), height: r.height, via: 'input-box' };
+            }
+            if (isTurnstileMount(cur) && r.width >= 200 && r.x >= 0 && r.y >= 0) {
+                return { x: r.x, y: r.y, width: 300, height: 65, via: 'known-wrapper-zero' };
+            }
+            cur = cur.parentElement;
+        }
+    }
+
+    // 策略 2b：全屏盾 / 内嵌 Closed Shadow Root 宽列或零高度专属宿主锚点（宿主左上角即 300x65 组件左上角）
+    for (const inp of inputs) {
+        let cur = inp.parentElement;
+        for (let i = 0; i < 4 && cur; i++) {
+            if (isUnsafeFormAncestor(cur)) break;
+            const r = settleRect(cur);
+            if (r.width > 500 && r.height >= 48 && r.height <= 130 && r.x >= 0 && r.y >= 20) {
+                return { x: r.x, y: r.y, width: 300, height: r.height, via: 'shadow-host-row' };
+            }
+            if (r.width >= 200 && r.height >= 0 && r.height < 48 && r.x >= 0 && r.y >= 20) {
+                return { x: r.x, y: r.y, width: 300, height: 65, via: 'shadow-host-zero' };
+            }
+            cur = cur.parentElement;
+        }
+    }
+
+    // 策略 3：已知 Turnstile 挂载容器选择器（排除 reCAPTCHA / hCaptcha）
+    for (const el of document.querySelectorAll('#turnstile-wrapper, #cf-turnstile, .cf-turnstile, [data-sitekey]:not(.g-recaptcha):not(.h-captcha)')) {
+        const r = settleRect(el);
+        if (r.width >= 200 && r.x >= 0 && r.y >= 20) {
+            const h = (r.height >= 48 && r.height <= 130) ? r.height : 65;
+            return { x: r.x, y: r.y, width: 300, height: h, via: 'known-wrapper' };
+        }
+    }
+
+    // 策略 4：仅在确认处于全屏挑战页时才允许按典型 300x65 尺寸扫描，避免误碰业务登录页元素
+    if (!allowSizeScan) return null;
+
+    const scanTypicalBox = (root, depth = 0) => {
+        if (!root || !root.querySelectorAll || depth > 5) return null;
+        for (const el of root.querySelectorAll('div, iframe')) {
+            if (el.closest && el.closest('header, footer, nav, .footer')) continue;
+            if (el.querySelector && el.querySelector('input:not([type="hidden"]), button, select, textarea')) continue;
+            const r = settleRect(el);
+            if (r.width >= 240 && r.width <= 380 && r.height >= 52 && r.height <= 95 && r.top >= 40 && r.left >= 0) {
+                if (((el.innerText || '').trim()).length < 80) {
+                    return { x: r.x, y: r.y, width: r.width, height: r.height, via: 'size-scan' };
+                }
+            }
+            if (el.shadowRoot) {
+                const nested = scanTypicalBox(el.shadowRoot, depth + 1);
+                if (nested) return nested;
+            }
+        }
+        return null;
+    };
+
+    return scanTypicalBox(document);
+}"""
+
+
 class Solvers:
     """挂在 TaskContext.solvers 下的统一验证与过盾能力集。"""
 
@@ -120,55 +344,190 @@ class Solvers:
             del ocr
             gc.collect()
 
+    @staticmethod
+    def _get_cf_clearance(page: Any) -> str:
+        try:
+            url = page.url or ""
+            if not url or url.startswith("about:"):
+                return ""
+            vals = sorted(
+                {
+                    str(ck["value"])
+                    for ck in page.context.cookies([url])
+                    if ck.get("name") == "cf_clearance" and ck.get("value")
+                }
+            )
+            return "|".join(vals)
+        except Exception:
+            return ""
+
+    @staticmethod
+    def _has_cf_frame(page: Any) -> bool:
+        main_frame = getattr(page, "main_frame", None)
+        for frame in getattr(page, "frames", []):
+            if main_frame is not None and frame == main_frame:
+                continue
+            f_url = frame.url or ""
+            host = urlsplit(f_url).hostname or ""
+            if host == "challenges.cloudflare.com" or "/cdn-cgi/challenge-platform" in f_url:
+                return True
+        return False
+
+    @staticmethod
+    def _is_transient_nav_error(exc: Exception) -> bool:
+        msg = str(exc).lower()
+        return any(
+            marker in msg
+            for marker in (
+                "execution context was destroyed",
+                "cannot find context",
+                "navigation",
+                "frame was detached",
+                "frame has been detached",
+            )
+        )
+
+    @staticmethod
+    def _probe_checkbox_icon(page: Any, box: dict[str, Any]) -> tuple[str, tuple[float, float] | None]:
+        """对验证框左侧图标核心区做轻量截图检测：区分转圈加载中(busy)与未勾选复选框就绪(ready)并算出精确中心。"""
+        if not hasattr(page, "screenshot"):
+            return "no_clip", None
+        try:
+            import numpy as np
+            from PIL import Image
+
+            x0 = max(0, int(round(float(box["x"]))))
+            y0 = max(0, int(round(float(box["y"]))))
+            h = min(96, max(48, int(round(float(box["height"])))))
+            raw = page.screenshot(clip={"x": x0, "y": y0, "width": 44, "height": h})
+            if not raw:
+                return "unknown", None
+            im = np.array(Image.open(io.BytesIO(raw)).convert("RGB"))
+            if im.ndim != 3 or im.shape[1] < 20 or im.shape[0] < 24:
+                return "unknown", None
+            # 兼容偶发 HiDPI (devicePixelRatio > 1) 截图尺寸按比例缩放并还原为 CSS 视口坐标
+            scale_x = im.shape[1] / 44.0
+            scale_y = im.shape[0] / float(h)
+            mid_y = im.shape[0] // 2
+            half_band = max(12, int(round(18 * scale_y)))
+            y_start = max(0, mid_y - half_band)
+            y_end = min(im.shape[0], mid_y + half_band)
+            x_start = max(2, int(round(6 * scale_x)))
+            x_end = min(im.shape[1], int(round(36 * scale_x)))
+            icon = im[y_start:y_end, x_start:x_end, :]
+            r = icon[:, :, 0].astype(int)
+            g = icon[:, :, 1].astype(int)
+            b = icon[:, :, 2].astype(int)
+            colored = (np.maximum(np.maximum(r, g), b) - np.minimum(np.minimum(r, g), b)) > 35
+            if int(colored.sum()) > int(round(14 * scale_x * scale_y)):
+                return "busy", None
+            gray_border = (~colored) & (r < 155) & (g < 155) & (b < 155)
+            ys, xs = np.where(gray_border)
+            if len(xs) >= int(round(32 * scale_x)):
+                bw_css = (float(xs.max() - xs.min() + 1)) / scale_x
+                bh_css = (float(ys.max() - ys.min() + 1)) / scale_y
+                if 12.0 <= bw_css <= 30.0 and 12.0 <= bh_css <= 30.0:
+                    cx = x0 + (float(x_start) + (float(xs.min()) + float(xs.max())) / 2.0) / scale_x
+                    cy = y0 + (float(y_start) + (float(ys.min()) + float(ys.max())) / 2.0) / scale_y
+                    return "ready", (cx, cy)
+            return "unknown", None
+        except Exception:
+            return "unknown", None
+
     def turnstile(self, page: Any, *, timeout: float = 45.0) -> bool:
-        """融合 Camoufox 可见 Turnstile frame 定位 + 外层容器尺寸兜底点击。"""
+        """融合可见 iframe、封闭 Shadow 宿主锚点、图标区就绪门控、硬封禁快败与 cf_clearance 自愈。"""
         deadline = time.monotonic() + timeout
-        click_schedule = [2.0, 6.0, 11.0, 17.0, 24.0, 32.0, 40.0]
         start = time.monotonic()
-        next_idx = 0
+        click_count = 0
+        last_click_at: float | None = None
+        busy_since: float | None = None
+        click_cooldown = 7.0
+        init_clearance = self._get_cf_clearance(page)
+        fresh_clearance_at: float | None = None
+        recovered = False
 
         while time.monotonic() < deadline:
-            # 1) 检查是否已经拿到 token 或已脱离挑战页
-            state = page.evaluate(
-                """() => {
-                    const title = (document.title || '').toLowerCase();
-                    const bodyTxt = (document.body?.innerText || '').slice(0, 600);
-                    const isChallenge =
-                        title.includes('just a moment') ||
-                        title.includes('请稍候') ||
-                        title.includes('安全验证') ||
-                        title.includes('attention required') ||
-                        bodyTxt.includes('正在进行安全验证') ||
-                        bodyTxt.includes('请验证您是真人') ||
-                        bodyTxt.includes('Verify you are human');
-                    const inputs = Array.from(document.querySelectorAll('input[name="cf-turnstile-response"]'));
-                    const tokenLen = inputs.reduce((m, el) => Math.max(m, (el.value || '').trim().length), 0);
-                    return { isChallenge, inputCount: inputs.length, tokenLen };
-                }"""
-            )
+            try:
+                state = page.evaluate(_CHALLENGE_STATE_JS)
+            except Exception as exc:
+                if self._is_transient_nav_error(exc):
+                    time.sleep(0.5)
+                    continue
+                raise
+
+            if state.get("isHardBlock"):
+                self._log.warn("检测到 Cloudflare WAF 明确封禁页（非可解验证），提前终止等待")
+                return False
+
             if state["tokenLen"] > 20 and not state["isChallenge"]:
                 self._log.info(f"Turnstile 验证通过 (token_len={state['tokenLen']})")
                 return True
-            if not state["isChallenge"] and state["inputCount"] == 0 and (time.monotonic() - start) > 3.0:
+            if not state["isChallenge"] and not state.get("hasActiveTurnstile") and (time.monotonic() - start) > 3.0:
                 return True
 
-            elapsed = time.monotonic() - start
-            if next_idx < len(click_schedule) and elapsed >= click_schedule[next_idx]:
-                next_idx += 1
-                clicked = self._click_turnstile_once(page)
-                if clicked:
-                    self._log.info(f"已执行 Turnstile 第 {next_idx} 次拟人点击")
+            # 自愈：若已签发新 cf_clearance 但全屏挑战页卡住超过 6 秒未跳转，自动重刷一次完成放行
+            if state["isChallenge"] and not recovered:
+                cur_clearance = self._get_cf_clearance(page)
+                if cur_clearance and cur_clearance != init_clearance:
+                    if fresh_clearance_at is None:
+                        fresh_clearance_at = time.monotonic()
+                    elif (time.monotonic() - fresh_clearance_at) >= 6.0:
+                        recovered = True
+                        self._log.info("检测到新 cf_clearance 已落盘但页面仍停留验证页，执行刷新放行")
+                        try:
+                            page.reload(wait_until="domcontentloaded", timeout=15000)
+                        except Exception:
+                            pass
+                        time.sleep(1.0)
+                        continue
+                else:
+                    fresh_clearance_at = None
+
+            # 无盾正常页面（含仅在 <head> 预加载 api.js 或 display:none 隐藏弹窗）在 3s 静默观察期内绝不找框或点击
+            has_active_widget = bool(state["isChallenge"] or state.get("hasActiveTurnstile") or self._has_cf_frame(page))
+            now = time.monotonic()
+            elapsed = now - start
+            cooldown_ok = last_click_at is None or (now - last_click_at) >= click_cooldown
+            if has_active_widget and elapsed >= 1.8 and cooldown_ok and click_count < 6:
+                ignore_busy = busy_since is not None and (now - busy_since) >= 9.0
+                outcome = self._click_turnstile_once(
+                    page,
+                    allow_size_scan=bool(state["isChallenge"]),
+                    allow_blind_fallback=(elapsed >= 6.5),
+                    ignore_busy=ignore_busy,
+                )
+                if outcome == "busy":
+                    if busy_since is None:
+                        busy_since = now
+                elif outcome:
+                    busy_since = None
+                    click_count += 1
+                    last_click_at = time.monotonic()
+                    self._log.info(f"已执行 Turnstile 第 {click_count} 次拟人点击 (via={outcome})")
+                else:
+                    busy_since = None
             time.sleep(0.6)
         return False
 
-    def _click_turnstile_once(self, page: Any) -> bool:
+    def _click_turnstile_once(
+        self,
+        page: Any,
+        *,
+        allow_size_scan: bool = True,
+        allow_blind_fallback: bool = True,
+        ignore_busy: bool = False,
+    ) -> str:
         vp = page.viewport_size or {"width": 1280, "height": 800}
-        # 优先策略：定位 challenges.cloudflare.com 可见 iframe
-        best_box = None
+        main_frame = getattr(page, "main_frame", None)
+        # 策略 1：定位 challenges.cloudflare.com 可见 iframe
+        best_box: dict[str, Any] | None = None
         best_area = 0.0
         for frame in page.frames:
-            host = urlsplit(frame.url or "").hostname or ""
-            if host != "challenges.cloudflare.com" and "/cdn-cgi/challenge-platform" not in (frame.url or ""):
+            if main_frame is not None and frame == main_frame:
+                continue
+            f_url = frame.url or ""
+            host = urlsplit(f_url).hostname or ""
+            if host != "challenges.cloudflare.com" and "/cdn-cgi/challenge-platform" not in f_url:
                 continue
             try:
                 el = frame.frame_element()
@@ -181,44 +540,40 @@ class Solvers:
             area = box["width"] * box["height"]
             if area > best_area:
                 best_area = area
-                best_box = box
+                best_box = {**box, "via": "cf-iframe"}
 
-        # 策略 2：通过 input[name="cf-turnstile-response"] 就近定位外层容器（适配封闭 shadow root 中文验证页）
+        # 策略 2~4：Turnstile input 容器 / Closed Shadow 零高度宿主锚点 / (全屏盾专属)典型尺寸扫描
         if best_box is None:
-            cand = page.evaluate(
-                """() => {
-                    const inp = document.querySelector('input[name="cf-turnstile-response"]');
-                    if (inp) {
-                        let cur = inp.parentElement;
-                        for (let i = 0; i < 6 && cur; i++) {
-                            const r = cur.getBoundingClientRect();
-                            if (r.width >= 200 && r.width <= 460 && r.height >= 48 && r.height <= 120) {
-                                return { x: r.x, y: r.y, width: r.width, height: r.height };
-                            }
-                            cur = cur.parentElement;
-                        }
-                    }
-                    // 策略 3：整页按 Turnstile 典型容器尺寸筛选（兼容宽 240~380, 高 52~95）
-                    for (const el of document.querySelectorAll('div, iframe')) {
-                        const r = el.getBoundingClientRect();
-                        if (r.width >= 240 && r.width <= 380 && r.height >= 52 && r.height <= 95 && r.top >= 40 && r.left >= 0) {
-                            return { x: r.x, y: r.y, width: r.width, height: r.height };
-                        }
-                    }
-                    return null;
-                }"""
-            )
-            best_box = cand
+            try:
+                best_box = page.evaluate(_TURNSTILE_BOX_JS, allow_size_scan)
+            except Exception as exc:
+                if self._is_transient_nav_error(exc):
+                    return ""
+                raise
 
         if not best_box:
-            return False
+            return ""
 
-        target_x = best_box["x"] + 28.0 + random.uniform(-2.0, 2.0)
-        target_y = best_box["y"] + best_box["height"] / 2.0 + random.uniform(-2.0, 2.0)
+        icon_state, center = self._probe_checkbox_icon(page, best_box)
+        if icon_state == "busy" and not ignore_busy:
+            # 正在转绿色/橙色加载圈，暂缓点击（最多礼让 9s 防止彩色宿主底色死锁）
+            return "busy"
+        if icon_state == "ready" and center is not None:
+            target_x = center[0] + random.uniform(-1.5, 1.5)
+            target_y = center[1] + random.uniform(-1.5, 1.5)
+            via_tag = f"{best_box.get('via') or 'box'}+icon"
+        elif icon_state == "no_clip" or allow_blind_fallback or ignore_busy:
+            # 深色/彩色主题等未能提取边框或无截图能力时，回退实测复选框中心偏移 (+21px, height/2)
+            target_x = float(best_box["x"]) + 21.0 + random.uniform(-1.5, 1.5)
+            target_y = float(best_box["y"]) + float(best_box["height"]) / 2.0 + random.uniform(-1.5, 1.5)
+            via_tag = str(best_box.get("via") or "box")
+        else:
+            return ""
+
         start_x = min(vp["width"] - 20.0, target_x + random.uniform(90.0, 170.0))
         start_y = max(20.0, min(vp["height"] - 20.0, target_y + random.uniform(-80.0, 80.0)))
         _human_move_curve(page, start_x, start_y, target_x, target_y)
-        return True
+        return via_tag
 
     def aliyun_puzzle(
         self,

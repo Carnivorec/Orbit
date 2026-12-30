@@ -10,7 +10,7 @@ from orbit_sdk import TaskContext, TaskResult
 META = {
     "id": "nodeseek",
     "name": "NodeSeek 每日签到",
-    "version": "2.1.0",
+    "version": "2.2.0",
     "description": "优先 curl_cffi 复用 Cookie 签到；遇 CF 盾或过期时自动拉起 Camoufox 过 Turnstile 并在页面内完成登录与签到。",
     "needs_browser": True,
     "default_engine": "camoufox",
@@ -33,7 +33,7 @@ def _try_http_attendance(ctx: TaskContext, cookies: dict[str, str], random_flag:
     if not cookies:
         return False, "无可用 Cookie", True
     url = f"{BASE_URL}/api/attendance?random={'true' if random_flag else 'false'}"
-    sess = ctx.curl_session(impersonate="chrome124")
+    sess = ctx.curl_session()
     try:
         resp = sess.post(
             url,
@@ -44,8 +44,11 @@ def _try_http_attendance(ctx: TaskContext, cookies: dict[str, str], random_flag:
                 "Accept": "application/json, text/plain, */*",
             },
         )
-        if resp.status_code in (401, 403):
+        if resp.status_code in (401, 403, 503):
             return False, f"HTTP {resp.status_code}", True
+        raw_head = (resp.text or "")[:2000].lower()
+        if "just a moment" in raw_head or "正在进行安全验证" in raw_head or "_cf_chl_opt" in raw_head:
+            return False, f"触发 Cloudflare 验证页 (HTTP {resp.status_code})", True
         body = resp.json()
         msg = str(body.get("message") or body.get("msg") or "")
         if body.get("success") or any(m in msg.lower() for m in ALREADY_MARKERS):

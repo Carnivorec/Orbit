@@ -19,7 +19,7 @@ from orbit_sdk import TaskContext, TaskResult
 META = {
     "id": "acgrip",
     "name": "Anime 字幕论坛签到与红包",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "账密自动登录 bbs.acgrip.com（失效自动重登，遇 Cloudflare 盾切 Camoufox），完成 DSU 每日签到并自动检查领取 30 天一次的红包任务。",
     "needs_browser": True,
     "default_engine": "camoufox",
@@ -973,10 +973,10 @@ def run(ctx: TaskContext) -> TaskResult:
     cookie_domain = _cookie_domain_for_url(base_url)
     host = (urlsplit(base_url).hostname or "bbs.acgrip.com").strip().lower()
 
-    # 1. 优先纯 HTTP（curl_cffi），零浏览器开销；遇 CF 或登录异常自动回退 Camoufox
+    # 1. 优先纯 HTTP（curl_cffi 自动对齐 Camoufox Firefox 指纹与持久化 UA），零浏览器开销；遇 CF 或登录异常自动回退 Camoufox
     need_browser = False
     browser_reason = ""
-    sess = ctx.curl_session(impersonate="chrome124")
+    sess = ctx.curl_session()
     try:
         for k, v in initial_cookies.items():
             try:

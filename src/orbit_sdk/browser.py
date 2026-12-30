@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -54,10 +55,12 @@ def _parse_proxy(proxy_url: str | None) -> dict[str, str] | None:
 class BrowserHandle:
     """暴露给插件的统一浏览器会话句柄。"""
 
-    def __init__(self, *, engine: str, context: Any, state_path: Path | None) -> None:
+    def __init__(self, *, engine: str, context: Any, state_path: Path | None, fallback_ua: str = "") -> None:
         self.engine = engine
         self.context = context
         self._state_path = state_path
+        self._fallback_ua = fallback_ua
+        self._cached_ua = ""
         self._pages: list[Any] = []
 
     def new_page(self) -> Any:
@@ -68,6 +71,11 @@ class BrowserHandle:
     def open(self, url: str, *, wait_until: str = "domcontentloaded", timeout: int = 30000) -> Any:
         page = self.new_page()
         page.goto(url, wait_until=wait_until, timeout=timeout)
+        if not self._cached_ua:
+            try:
+                self._cached_ua = str(page.evaluate("() => navigator.userAgent") or "").strip()
+            except Exception:
+                pass
         return page
 
     def post_form(
@@ -81,6 +89,26 @@ class BrowserHandle:
         resp = self.context.request.post(url, form=form, headers=headers or {}, timeout=timeout)
         return resp.json()
 
+    def detect_user_agent(self) -> str:
+        candidates = list(reversed(self._pages))
+        try:
+            for p in getattr(self.context, "pages", []):
+                if p not in candidates:
+                    candidates.append(p)
+        except Exception:
+            pass
+        for p in candidates:
+            try:
+                if hasattr(p, "is_closed") and p.is_closed():
+                    continue
+                ua = str(p.evaluate("() => navigator.userAgent") or "").strip()
+                if ua:
+                    self._cached_ua = ua
+                    return ua
+            except Exception:
+                continue
+        return self._cached_ua
+
     def save_state(self) -> None:
         if not self._state_path:
             return
@@ -92,6 +120,31 @@ class BrowserHandle:
         os.replace(tmp, self._state_path)
         if os.name == "posix":
             os.chmod(self._state_path, 0o600)
+
+        # 同步持久化本次会话对应的真实浏览器引擎与 User-Agent，供后续纯 HTTP 指纹对齐复用
+        profile_path = self._state_path.with_name("browser_profile.json")
+        ua = self.detect_user_agent()
+        if not ua and profile_path.exists():
+            try:
+                prev = json.loads(profile_path.read_text(encoding="utf-8"))
+                if isinstance(prev, dict) and prev.get("engine") == self.engine and prev.get("user_agent"):
+                    ua = str(prev["user_agent"]).strip()
+            except Exception:
+                pass
+        if not ua:
+            ua = self._fallback_ua
+        prof_tmp = profile_path.with_suffix(".tmp")
+        prof_payload = {
+            "engine": self.engine,
+            "user_agent": ua,
+            "updated_at": time.time(),
+        }
+        prof_tmp.write_text(json.dumps(prof_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        if os.name == "posix":
+            os.chmod(prof_tmp, 0o600)
+        os.replace(prof_tmp, profile_path)
+        if os.name == "posix":
+            os.chmod(profile_path, 0o600)
 
 
 class BrowserManager:
@@ -153,6 +206,15 @@ class BrowserManager:
                     "canvas_noise": False,
                     "geoip": False,
                     "i_know_what_im_doing": True,
+                    "firefox_user_prefs": {
+                        "fission.autostart": False,
+                        "fission.webContentIsolationStrategy": 0,
+                        "browser.tabs.remote.useCrossOriginOpenerPolicy": False,
+                        "dom.ipc.processCount": 1,
+                        "dom.ipc.contentProcessCount": 1,
+                        "media.peerconnection.enabled": False,
+                        "network.proxy.socks_remote_dns": True,
+                    },
                 }
                 if proxy_cfg:
                     camo_kwargs["proxy"] = proxy_cfg
@@ -212,7 +274,12 @@ class BrowserManager:
         self._context.add_init_script(STEALTH_INIT_SCRIPT)
         if self._log:
             self._log.info(f"已启动 Chromium 浏览器引擎 ({exe or 'playwright-default'})")
-        return BrowserHandle(engine="chromium", context=self._context, state_path=self.state_path)
+        return BrowserHandle(
+            engine="chromium",
+            context=self._context,
+            state_path=self.state_path,
+            fallback_ua=self.user_agent,
+        )
 
     def _cleanup_camoufox(self) -> None:
         if self._context is not None:

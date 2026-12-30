@@ -444,6 +444,7 @@ class OrbitEngine:
                 )
                 store = SessionStore(self.config.sessions_dir / job_id)
                 store.save_cookies_dict(fin["cookies"], domain=".115.com")
+                store.clear_browser_profile()
                 self.db.update_job(
                     job_id,
                     {
@@ -501,6 +502,7 @@ class OrbitEngine:
 
         store = SessionStore(self.config.sessions_dir / job_id)
         store.save_cookies_dict(cookies, domain=dom)
+        store.clear_browser_profile()
         updated = self.db.update_job(
             job_id,
             {
