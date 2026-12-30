@@ -18,6 +18,19 @@ import { formatScheduleLabel } from '../utils/cron'
 import { JobDialog } from './JobDialog'
 import Rescue from './Rescue'
 
+function issueLabel(job: Job) {
+  const qr = job.status === 'need_action' && job.interactive_auth.includes('qr')
+  if (job.cooldown_reason) {
+    if (qr) return '已暂停 · 扫码恢复'
+    if (job.status === 'timeout') return '已暂停 · 执行超时'
+    if (job.status === 'failed') return '已暂停 · 执行失败'
+    return '已暂停 · 需介入'
+  }
+  if (job.status === 'need_action') return qr ? '需介入 · 扫码恢复' : '需人工介入'
+  return (job.status === 'timeout' ? '执行超时' : '执行失败') +
+    (job.latest_screenshot_url ? ' · 查看截图' : ' · 查看日志')
+}
+
 function Report({
   overview,
   issues,
@@ -63,17 +76,13 @@ function Report({
         </h2>
         <div className="issue-list">
           {issues.map((j) => {
-            const failed = j.status === 'failed'
+            const failed = j.status === 'failed' || j.status === 'timeout'
             return (
               <button key={j.id} onClick={() => open(j)}>
                 <span>
                   {j.name}
                   <small className={failed ? 'failed' : 'need_action'}>
-                    {failed
-                      ? '执行失败 · ' + (j.latest_screenshot_url ? '查看截图' : '查看日志')
-                      : j.interactive_auth.includes('qr')
-                        ? '会话失效 · 扫码恢复'
-                        : '会话异常 · 需要介入'}
+                    {issueLabel(j)}
                   </small>
                 </span>
                 <ChevronRight />
@@ -178,7 +187,9 @@ export default function Dashboard() {
         .toLowerCase()
         .includes(search.trim().toLowerCase()),
   )
-  const issues = current.filter((j) => j.enabled && (j.status === 'need_action' || j.status === 'failed'))
+  const issues = current.filter(
+    (j) => j.enabled && (j.cooldown_reason || ['need_action', 'failed', 'timeout'].includes(j.status)),
+  )
   const days = jobs.data[0]?.streak_7d || []
   const selected = current.find((j) => popup && 'id' in popup && j.id === popup.id)
   const close = () => setPopup(undefined)
@@ -191,7 +202,7 @@ export default function Dashboard() {
         issues={issues}
         open={(j) => {
           if (j.status === 'need_action' && j.interactive_auth.includes('qr')) rescue(j)
-          else if (j.status === 'failed' && j.latest_screenshot_url)
+          else if (!j.cooldown_reason && ['failed', 'timeout'].includes(j.status) && j.latest_screenshot_url)
             setPopup({ type: 'shot', url: j.latest_screenshot_url, name: j.name })
           else detail(j)
         }}

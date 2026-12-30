@@ -162,12 +162,18 @@ class OrbitEngine:
         delay_max = int(job.get("random_delay_sec") or 0)
         if delay_max > 0:
             await asyncio.sleep(random.randint(0, delay_max))
+            # 延迟期间可能已有手动执行触发冷却。
+            job = self.db.get_job(job_id)
+            if not job or not job["enabled"] or job.get("cooldown_reason"):
+                return
         self.trigger_job(job_id, trigger="cron")
 
     def trigger_job(self, job_id: str, *, trigger: str = "manual") -> dict[str, Any]:
         job = self.db.get_job(job_id)
         if not job:
             raise KeyError(f"未找到任务实例: {job_id}")
+        if job.get("cooldown_reason"):
+            raise ValueError("任务已暂停冷却，请先在实例详情恢复调度或完成会话急救")
         plugin = self.plugins.get(job["plugin_id"])
         if not plugin:
             raise KeyError(f"未找到插件模板: {job['plugin_id']}")
@@ -305,7 +311,6 @@ class OrbitEngine:
             st = str(result_obj.get("status") or "failed")
             summary = str(result_obj.get("summary") or "执行结束")
             shot = str(result_obj.get("screenshot") or "")
-            cooldown_reason = summary if result_obj.get("cooldown") else None
             slot_tag = result_obj.get("slot_tag")
 
             notified = await asyncio.to_thread(
@@ -317,7 +322,7 @@ class OrbitEngine:
                 screenshot_path=shot,
             )
 
-            self.db.finish_run(
+            cooldown_reason = self.db.finish_run(
                 run_id=run_id,
                 job_id=job_id,
                 status=st,
@@ -325,7 +330,7 @@ class OrbitEngine:
                 summary=summary,
                 logs=logs,
                 screenshot_path=shot,
-                cooldown_reason=cooldown_reason,
+                cooldown_reason=summary if result_obj.get("cooldown") else None,
                 slot_tag=slot_tag,
                 notified=notified,
             )
@@ -449,7 +454,7 @@ class OrbitEngine:
                     job_id,
                     {
                         "status": "ok",
-                        "cooldown_reason": None,
+                        "reset_failures": True,
                         "slot_tag": fin["slot_tag"],
                         "summary": f"已通过独立端 ({fin['slot_tag']}) 扫码恢复会话",
                     },
@@ -507,7 +512,7 @@ class OrbitEngine:
             job_id,
             {
                 "status": "ok",
-                "cooldown_reason": None,
+                "reset_failures": True,
                 "slot_tag": "Cookie 已导入",
                 "summary": f"已手动导入 {len(cookies)} 条 Cookie 并解除冷却",
                 "secrets": {"cookie": raw},
@@ -534,7 +539,7 @@ class OrbitEngine:
             job_id,
             {
                 "status": "ok",
-                "cooldown_reason": None,
+                "reset_failures": True,
                 "summary": "已录入一次性 2FA 验证码并解除冷却，可点击立即执行",
             },
         )

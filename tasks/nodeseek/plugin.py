@@ -5,11 +5,12 @@ from __future__ import annotations
 import re
 
 from orbit_sdk import TaskContext, TaskResult
+from orbit_sdk.solvers import _CHALLENGE_STATE_JS
 
 META = {
     "id": "nodeseek",
     "name": "NodeSeek 每日签到",
-    "version": "2.3.0",
+    "version": "2.4.0",
     "description": "优先 curl_cffi 复用 Cookie 签到；遇 CF 盾或过期时自动拉起 Camoufox 过 Turnstile 并在页面内完成登录（支持 2FA TOTP）与签到。",
     "needs_browser": True,
     "default_engine": "camoufox",
@@ -26,6 +27,7 @@ META = {
 }
 
 BASE_URL = "https://www.nodeseek.com"
+BOARD_BUTTON = "button.btn:visible:is(:has-text('试试手气'), :has-text('鸡腿')):not(:has-text('登录后签到'))"
 ALREADY_MARKERS = ("已完成签到", "请勿重复操作", "已经签到", "already signed", "already checked")
 AUTH_EXPIRED_MARKERS = ("未登录", "login", "unauthorized", "无效", "user not found")
 
@@ -60,6 +62,8 @@ def _try_http_attendance(ctx: TaskContext, cookies: dict[str, str], random_flag:
                     "Accept": "application/json, text/plain, */*",
                 },
             )
+            if r_board.status_code == 429:
+                return False, "触发频率限制 (HTTP 429)", False
             if r_board.status_code == 200 and "application/json" in (r_board.headers.get("content-type") or "").lower():
                 rec_msg = _format_board_record(r_board.json())
                 if rec_msg:
@@ -79,6 +83,8 @@ def _try_http_attendance(ctx: TaskContext, cookies: dict[str, str], random_flag:
                 "Accept": "application/json, text/plain, */*",
             },
         )
+        if resp.status_code == 429:
+            return False, "触发频率限制 (HTTP 429)", False
         if resp.status_code in (301, 302, 303, 307, 308, 401, 403, 503):
             return False, f"HTTP {resp.status_code}", True
         raw_head = (resp.text or "")[:2000].lower()
@@ -122,118 +128,124 @@ def _login_in_browser(ctx: TaskContext, page, account: str, password: str, totp_
         return False, TaskResult.need_action("NodeSeek 会话失效且未配置账号密码，请在急救面板导入最新 Cookie", action="cookie", cooldown=True)
     ctx.log.info("NodeSeek 会话未登录或已过期，正在打开登录页自动重新登录...")
 
-    signin_api_res: list[dict] = []
+    btn_sel = "#login-panel button.pure-button, #login-panel button[type='submit'], button.pure-button[type='submit']"
+    code = ""
+    responses: list[dict] = []
+
+    def _failed(detail: str, tag: str = "login_failed"):
+        message = f"NodeSeek {detail}"
+        ctx.log.warn(message)
+        return False, TaskResult.failed(message, screenshot=ctx.save_screenshot(page, tag))
+
+    def _redact(message: str) -> str:
+        for value in (password, totp_secret, code, account):
+            if len(value) >= 4:
+                message = message.replace(value, "***")
+            elif value:
+                message = re.sub(rf"(?<![a-zA-Z0-9]){re.escape(value)}(?![a-zA-Z0-9])", "***", message)
+        return " ".join(message.split())[:180]
 
     def _on_resp(resp) -> None:
-        if "/api/account/signIn" in (resp.url or ""):
-            try:
-                data = resp.json()
-                if isinstance(data, dict):
-                    signin_api_res.append(
-                        {
-                            "status": resp.status,
-                            "success": bool(data.get("success")),
-                            "need2FA": bool(data.get("need2FA")),
-                            "message": str(data.get("message") or data.get("error") or ""),
-                        }
-                    )
-            except Exception:
-                signin_api_res.append({"status": resp.status, "success": False, "need2FA": False, "message": f"HTTP {resp.status}"})
+        if "/api/account/signIn" not in (resp.url or ""):
+            return
+        # 登录后可能立即跳转，在回调内读取响应体，避免原文档销毁后丢失结果。
+        try:
+            data = resp.json()
+        except Exception:
+            data = None
+        parsed = isinstance(data, dict)
+        if not parsed:
+            data = {}
+        message = data.get("message") or data.get("msg") or data.get("error") or ""
+        responses.append(
+            {
+                "status": resp.status,
+                "success": resp.status < 400 and bool(data.get("success")),
+                "need2FA": resp.status != 429 and bool(data.get("need2FA")),
+                "message": _redact(message) if isinstance(message, str) else "",
+                "parsed": parsed,
+            }
+        )
+
+    def _submit(*, second_factor: bool = False) -> dict:
+        # 每个阶段只提交一次。等待期间继续分发 Playwright 网络事件。
+        responses.clear()
+        page.locator(btn_sel).first.click()
+        for _ in range(18 if second_factor else 22):
+            page.wait_for_timeout(800)
+            if responses:
+                result = responses[-1]
+                if not result["parsed"] and result["status"] < 400 and "signIn" not in (page.url or ""):
+                    result["success"] = True
+                return result
+            if "signIn" not in (page.url or ""):
+                return {"success": True}
+        alert = page.locator(".msc-content:visible, .msc-body:visible, .msc-title:visible").first
+        return {"message": _redact(alert.inner_text()) if alert.count() else ""}
 
     page.on("response", _on_resp)
+    stage = "登录"
     try:
-        page.goto(f"{BASE_URL}/signIn.html", wait_until="domcontentloaded", timeout=25000)
+        navigation = page.goto(f"{BASE_URL}/signIn.html", wait_until="domcontentloaded", timeout=25000)
+        if navigation and navigation.status == 429:
+            return _failed("登录页触发频率限制 (HTTP 429)")
         page.wait_for_timeout(1200)
-        if _is_cf_gate_active(page):
-            if not ctx.solvers.turnstile(page, timeout=50.0):
-                shot = ctx.save_screenshot(page, "turnstile_login_gate_timeout")
-                return False, TaskResult.failed("NodeSeek 登录页前置 Cloudflare 验证超时", screenshot=shot)
+        if _is_cf_gate_active(page) and not ctx.solvers.turnstile(page, timeout=50.0):
+            return _failed("登录页前置 Cloudflare 验证超时", "turnstile_login_gate_timeout")
 
         try:
             page.wait_for_selector("#stacked-email", state="visible", timeout=18000)
         except Exception:
             if not ctx.solvers.turnstile(page, timeout=50.0):
-                shot = ctx.save_screenshot(page, "turnstile_login_gate_timeout")
-                return False, TaskResult.failed("NodeSeek 登录页前置 Cloudflare 验证超时", screenshot=shot)
+                return _failed("登录页前置 Cloudflare 验证超时", "turnstile_login_gate_timeout")
             try:
                 page.wait_for_selector("#stacked-email", state="visible", timeout=15000)
             except Exception:
-                shot = ctx.save_screenshot(page, "signin_form_missing")
-                return False, TaskResult.failed("NodeSeek 登录表单未渲染，请检查现场截图", screenshot=shot)
+                return _failed("登录表单未渲染，请检查现场截图", "signin_form_missing")
 
         page.locator("#stacked-email").click()
         page.fill("#stacked-email", account)
         page.locator("#stacked-password").click()
         page.fill("#stacked-password", password)
-
-        # 通过登录表单内部的内嵌 Turnstile
         if not ctx.solvers.turnstile(page, timeout=50.0):
-            shot = ctx.save_screenshot(page, "turnstile_login_timeout")
-            return False, TaskResult.failed("NodeSeek 登录表单 Turnstile 超时", screenshot=shot)
+            return _failed("登录表单 Turnstile 超时", "turnstile_login_timeout")
 
-        btn_sel = "#login-panel button.pure-button, #login-panel button[type='submit'], button.pure-button[type='submit']"
-        signin_api_res.clear()
-        page.locator(btn_sel).first.click()
+        result = _submit()
+        # 有明确的失败消息时，不能因页面残留的验证码输入框再提交一次。
+        if result.get("need2FA") or (
+            not result.get("success")
+            and not result.get("message")
+            and result.get("status", 0) < 400
+            and page.locator("[id='2fa']:visible").count()
+        ):
+            if not totp_secret:
+                return False, TaskResult.need_action(
+                    "NodeSeek 账号开启了二步验证（2FA），请在实例设置填写 TOTP 密钥或在急救面板导入最新 Cookie",
+                    action="cookie",
+                    cooldown=True,
+                )
+            stage = "二步验证"
+            page.wait_for_selector("[id='2fa']", state="visible", timeout=8000)
+            code = ctx.solvers.totp(totp_secret)
+            page.fill("[id='2fa']", code)
+            state = page.evaluate(_CHALLENGE_STATE_JS)
+            if state["hasActiveTurnstile"] and not state["tokenLen"]:
+                if not ctx.solvers.turnstile(page, timeout=50.0):
+                    return _failed("二步验证 Turnstile 超时", "turnstile_2fa_timeout")
+            result = _submit(second_factor=True)
 
-        # 必须使用 page.wait_for_timeout 驱动 Playwright 事件循环处理网络回调与跳转，不可用阻塞式的 time.sleep
-        for _ in range(22):
-            page.wait_for_timeout(800)
-            if signin_api_res:
-                latest = signin_api_res[-1]
-                if latest.get("success") and not latest.get("need2FA"):
-                    ctx.log.info("NodeSeek 账密登录验证通过")
-                    page.wait_for_timeout(1500)
-                    return True, None
-                if latest.get("need2FA") or page.locator("[id='2fa']").count() > 0:
-                    if not totp_secret:
-                        return False, TaskResult.need_action(
-                            "NodeSeek 账号开启了二步验证（2FA），请在实例设置填写 TOTP 密钥或在急救面板导入最新 Cookie",
-                            action="cookie",
-                            cooldown=True,
-                        )
-                    code = ctx.solvers.totp(totp_secret)
-                    ctx.log.info("检测到 NodeSeek 2FA 验证框，已生成并提交 6 位 TOTP 动态码")
-                    page.wait_for_selector("[id='2fa']", state="visible", timeout=8000)
-                    page.fill("[id='2fa']", code)
-                    signin_api_res.clear()
-                    page.locator(btn_sel).first.click()
-                    for _ in range(18):
-                        page.wait_for_timeout(800)
-                        if signin_api_res:
-                            res2 = signin_api_res[-1]
-                            if res2.get("success"):
-                                ctx.log.info("NodeSeek 2FA 二步验证通过")
-                                page.wait_for_timeout(1500)
-                                return True, None
-                            err_2fa = res2.get("message") or "2FA 验证未通过"
-                            return False, TaskResult.need_action(
-                                f"NodeSeek 二步验证失败（已暂停防锁号）：{err_2fa}",
-                                action="cookie",
-                                cooldown=True,
-                            )
-                    break
-                if not latest.get("success"):
-                    err_msg = latest.get("message") or "登录接口返回失败"
-                    ctx.log.warn(f"NodeSeek 登录接口返回: {err_msg}")
-                    if any(k in err_msg for k in ("密码", "不存在", "封禁", "锁定", "频繁", "限制")):
-                        return False, TaskResult.need_action(
-                            f"NodeSeek 登录被拒绝（已暂停防锁号）：{err_msg}",
-                            action="cookie",
-                            cooldown=True,
-                        )
-                    break
-            elif "signIn" not in (page.url or ""):
-                return True, None
-
-        alert_txt = ""
-        try:
-            if page.locator(".msc-content, .msc-body, .msc-title").count() > 0:
-                alert_txt = (page.locator(".msc-content, .msc-body, .msc-title").first.inner_text() or "").strip()
-        except Exception:
-            pass
-        detail = f"（提示：{alert_txt[:60]}）" if alert_txt else ""
-        shot = ctx.save_screenshot(page, "login_failed")
-        return False, TaskResult.failed(f"NodeSeek 登录未成功{detail}，请检查现场截图", screenshot=shot)
+        if result.get("success") and not result.get("need2FA"):
+            ctx.log.info(f"NodeSeek {stage}通过")
+            page.wait_for_timeout(1500)
+            return True, None
+        status = result.get("status")
+        http = f" (HTTP {status})" if status else ""
+        detail = result.get("message") or ("触发频率限制" if status == 429 else "接口未返回成功结果")
+        if not status and not result.get("message"):
+            detail = "等待接口响应超时"
+        return _failed(f"{stage}失败{http}：{detail}")
+    except Exception as exc:
+        return _failed(f"{stage}失败（{type(exc).__name__}）")
     finally:
         try:
             page.remove_listener("response", _on_resp)
@@ -284,6 +296,7 @@ def run(ctx: TaskContext) -> TaskResult:
         ctx.log.info(f"纯 HTTP 签到完成: {msg}")
         return TaskResult.ok(msg, slot_tag="纯 HTTP")
     if not need_browser:
+        ctx.log.warn(msg)
         return TaskResult.failed(msg)
 
     account = ctx.secrets.get("account", "").strip()
@@ -298,26 +311,39 @@ def run(ctx: TaskContext) -> TaskResult:
             return TaskResult.failed("Cloudflare Turnstile 验证超时（建议检查代理出口）", screenshot=shot)
 
         board_txt = _wait_board_ready(page)
-        need_relogin = (
+        rec_msg = _fetch_board_record_in_page(page)
+        if rec_msg:
+            ctx.session.save_from_browser(br)
+            return TaskResult.ok(rec_msg, slot_tag="Camoufox")
+
+        logged_in = "登录后签到" not in board_txt and (
+            "今日签到获得鸡腿" in board_txt
+            or "今日还未签到" in board_txt
+            or page.locator(BOARD_BUTTON).count() > 0
+        )
+        if not logged_in and (
             "登录后签到" in board_txt
             or "signIn" in (page.url or "")
-            or page.locator("a[href*='signIn']").count() > 0
-        )
-
-        if need_relogin:
+            or page.locator("#nsk-head a[href*='signIn']:visible").count() > 0
+        ):
             ok_login, err_res = _login_in_browser(ctx, page, account, password, totp_secret)
             if not ok_login:
                 return err_res
-            page.goto(f"{BASE_URL}/board", wait_until="domcontentloaded", timeout=25000)
+            ctx.session.save_from_browser(br)
+            try:
+                page.goto(f"{BASE_URL}/board", wait_until="domcontentloaded", timeout=25000)
+            except Exception as exc:
+                shot = ctx.save_screenshot(page, "board_after_login")
+                return TaskResult.failed(f"登录后返回签到页失败（{type(exc).__name__}）", screenshot=shot)
             if not ctx.solvers.turnstile(page, timeout=40.0):
                 shot = ctx.save_screenshot(page, "turnstile_board_after_login")
                 return TaskResult.failed("登录后返回签到页 Turnstile 超时", screenshot=shot)
             board_txt = _wait_board_ready(page)
+            rec_msg = _fetch_board_record_in_page(page)
 
         ctx.session.save_from_browser(br)
 
         # 1) 已签到状态：优先读取 /api/attendance/board?page=1 权威签到记录，其次解析页面文本
-        rec_msg = _fetch_board_record_in_page(page)
         if rec_msg:
             return TaskResult.ok(rec_msg, slot_tag="Camoufox")
         m_done = re.search(r"今日签到获得鸡腿\s*(\d+)\s*个(?:，当前排名第\s*(\d+))?", board_txt)
@@ -328,15 +354,15 @@ def run(ctx: TaskContext) -> TaskResult:
 
         # 2) 待签到状态：等待并点击页面原生签到按钮（由页面主世界 fog 签名自动附加认证头）
         try:
-            page.wait_for_selector("button.btn", state="visible", timeout=10000)
+            page.wait_for_selector(BOARD_BUTTON, state="visible", timeout=10000)
         except Exception:
             rec_retry = _fetch_board_record_in_page(page)
             if rec_retry:
                 return TaskResult.ok(rec_retry, slot_tag="Camoufox")
         target_label = "试试手气" if random_flag else "鸡腿"
-        btn = page.locator(f"button.btn:has-text('{target_label}')").first
+        btn = page.locator(f"{BOARD_BUTTON}:has-text('{target_label}')").first
         if btn.count() == 0:
-            btn = page.locator("button.btn").first
+            btn = page.locator(BOARD_BUTTON).first
         if btn.count() == 0:
             shot = ctx.save_screenshot(page, "signin_btn_missing")
             return TaskResult.failed("NodeSeek 签到页未找到签到按钮，请检查现场截图", screenshot=shot)

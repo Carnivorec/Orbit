@@ -8,6 +8,9 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import MagicMock, Mock, call
+
+import pytest
 
 from orbit_sdk.browser import BrowserHandle
 from orbit_sdk.context import SessionStore, TaskContext, _normalize_curl_proxy, resolve_curl_impersonate
@@ -524,3 +527,146 @@ def test_nodeseek_http_detects_html_challenge_cleanly() -> None:
     assert ok2 is False
     assert need_br2 is True
     assert "USER NOT FOUND" in msg2
+
+
+@pytest.mark.parametrize("method", ["get", "post"])
+def test_nodeseek_http_rate_limit_stops_run(method: str) -> None:
+    ns = _load_plugin("tasks/nodeseek/plugin.py", "nodeseek_under_test")
+    ctx = Mock(config={}, secrets={})
+    ctx.session.load_cookies_dict.return_value = {"sid": "offline"}
+    curl = ctx.curl_session.return_value
+    curl.get.return_value.status_code = 429 if method == "get" else 204
+    curl.post.return_value.status_code = 429
+    result = ns.run(ctx)
+    assert result.status == "failed" and not result.cooldown
+    assert result.summary == "触发频率限制 (HTTP 429)"
+    assert curl.post.call_count == int(method == "post")
+    ctx.browser.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("status", "message", "two_factor"),
+    [(200, "尝试次数过多", False), (403, "Too many attempts", False), (429, "限流", False), (400, "验证码错误", True)],
+)
+def test_nodeseek_login_failure_counts_once(status: int, message: str, two_factor: bool) -> None:
+    ns = _load_plugin("tasks/nodeseek/plugin.py", "nodeseek_under_test")
+    ctx = Mock()
+    ctx.solvers.totp.return_value = "123456"
+    ctx.save_screenshot.return_value = "login.png"
+    page = Mock(url="https://offline.invalid/signIn.html")
+    page.goto.return_value = None
+    page.evaluate.side_effect = [False, {"hasActiveTurnstile": True, "tokenLen": 0}]
+    page.locator.return_value.count.return_value = 1  # 登录被拒绝时仍可能残留 2FA 输入框
+    replies = [(status, {"message": f"{message} account@example.com secret-pwd"})]
+    if two_factor:
+        replies.insert(0, (200, {"need2FA": True}))
+
+    def submit():
+        http, data = replies.pop(0)
+        callback = page.on.call_args.args[1]
+        callback(SimpleNamespace(url="/api/account/signIn", status=http, json=lambda: data))
+
+    button = page.locator.return_value.first
+    button.click.side_effect = submit
+    ok, result = ns._login_in_browser(ctx, page, "account@example.com", "secret-pwd", "test-key")
+    assert not ok and result.status == "failed" and not result.cooldown
+    assert result.screenshot == "login.png"
+    assert f"HTTP {status}" in result.summary and message in result.summary
+    assert "secret-pwd" not in result.summary and "account@example.com" not in result.summary
+    ctx.log.warn.assert_called_once_with(result.summary)
+    assert button.click.call_count == (2 if two_factor else 1)
+    assert ctx.solvers.turnstile.call_count == button.click.call_count
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "expected_ok"),
+    [(200, {"success": True}, True), (302, None, True), (200, {"success": False}, False), (429, None, False)],
+)
+def test_nodeseek_login_response_before_navigation(status: int, body: dict | None, expected_ok: bool) -> None:
+    ns = _load_plugin("tasks/nodeseek/plugin.py", "nodeseek_under_test")
+    ctx = Mock()
+    page = Mock(url="https://offline.invalid/signIn.html")
+    page.goto.return_value = None
+    page.evaluate.return_value = False
+    page.locator.return_value.count.return_value = 0
+    response = Mock(url="/api/account/signIn", status=status)
+    if body is None:
+        response.json.side_effect = RuntimeError("响应体不可读")
+    else:
+        response.json.return_value = body
+    parsed_before_navigation = []
+
+    def submit():
+        page.on.call_args.args[1](response)
+        parsed_before_navigation.append(response.json.call_count)
+        page.url = "https://offline.invalid/board"
+        response.json.side_effect = RuntimeError("原文档已销毁")
+
+    page.locator.return_value.first.click.side_effect = submit
+    if status == 429:
+        page.remove_listener.side_effect = RuntimeError("页面已关闭")
+    ok, error = ns._login_in_browser(ctx, page, "offline", "secret-pwd")
+    assert parsed_before_navigation == [1]
+    assert ok is expected_ok
+    if expected_ok:
+        assert error is None
+        assert page.wait_for_timeout.call_args == call(1500)
+    else:
+        assert error.status == "failed" and f"HTTP {status}" in error.summary
+
+
+def test_nodeseek_board_login_signals_and_session_save(monkeypatch) -> None:
+    from orbit_sdk.browser import BrowserManager
+
+    ns = _load_plugin("tasks/nodeseek/plugin.py", "nodeseek_under_test")
+    ctx = MagicMock(config={}, secrets={"account": "offline", "password": "offline"})
+    ctx.session.load_cookies_dict.return_value = {}
+    br = ctx.browser.return_value.__enter__.return_value
+    login = Mock(return_value=(True, None))
+    monkeypatch.setattr(ns, "_login_in_browser", login)
+    record = Mock(return_value="今日签到获得 5 个鸡腿")
+    monkeypatch.setattr(ns, "_fetch_board_record_in_page", record)
+
+    with BrowserManager(engine="chromium", headless=True) as browser:
+        page = browser.new_page()
+        page.context.set_offline(True)
+        br.open.return_value = page
+        monkeypatch.setattr(page, "wait_for_timeout", lambda ms: None)
+        footer = '<footer><a href="/signIn.html">登录</a></footer>'
+        page.set_content("登录后签到" + footer)
+        assert ns.run(ctx).summary == record.return_value
+        ctx.session.save_from_browser.assert_called_once_with(br)
+
+        record.return_value = None
+        page.set_content("今日签到获得鸡腿 8 个" + footer)
+        assert "8 个鸡腿" in ns.run(ctx).summary
+        page.set_content(
+            '<div id="nsk-head"><a href="/signIn.html">登录</a></div>'
+            '<button class="btn" onclick="this.textContent=\'今日签到获得鸡腿 9 个\'">试试手气</button>' + footer
+        )
+        assert "9 个鸡腿" in ns.run(ctx).summary
+        login.assert_not_called()
+
+        register = '<button class="btn" onclick="this.textContent=\'误点注册\'">注册</button>'
+        header = '<div id="nsk-head"><a href="/signIn.html">登录</a></div>'
+        page.set_content("今日还未签到" + header + register)
+        monkeypatch.setattr(page, "wait_for_selector", Mock(side_effect=TimeoutError))
+        assert "未找到签到按钮" in ns.run(ctx).summary
+        assert page.locator("button").inner_text() == "注册"
+        login.assert_not_called()
+
+        ctx.reset_mock()
+        ctx.goto.side_effect = TimeoutError
+        monkeypatch.setattr(page, "goto", ctx.goto)
+        page.set_content(header + register)
+        assert ns.run(ctx).status == "failed"
+        login.assert_called_once()
+
+        login.reset_mock()
+        ctx.reset_mock()
+        page.set_content("登录后签到" + register + '<button class="btn">领取鸡腿</button>')
+        assert ns.run(ctx).status == "failed"
+        login.assert_called_once()
+        assert ctx.mock_calls.index(call.session.save_from_browser(br)) < ctx.mock_calls.index(
+            call.goto(f"{ns.BASE_URL}/board", wait_until="domcontentloaded", timeout=25000)
+        )

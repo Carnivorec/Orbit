@@ -74,7 +74,7 @@ export function Engine({ job }: { job: Job }) {
 }
 export function next(job: Job) {
   if (!job.enabled) return '已停用'
-  if (job.cooldown_reason || job.status === 'need_action') return '暂停调度'
+  if (job.cooldown_reason) return '暂停调度'
   return job.next_run_at?.replace(/^\d{4}-(\d\d)-(\d\d)[T ](\d\d:\d\d).*/, '$1/$2 $3') || '暂无计划'
 }
 export const updateJobs = () => refresh('jobs', 'overview', 'history', 'record')
@@ -86,7 +86,7 @@ export async function runJob(id: string) {
 export function Controls({ job, rescue }: { job: Job; rescue: () => void }) {
   const { act, busy } = useAction()
   const occupied = busy || job.status === 'queued' || job.status === 'running'
-  const blocked = !!job.cooldown_reason || job.status === 'need_action'
+  const blocked = !!job.cooldown_reason
   return (
     <div className="controls">
       <Switch
@@ -109,7 +109,7 @@ export function Controls({ job, rescue }: { job: Job; rescue: () => void }) {
         <Play />
       </IconButton>
       <IconButton
-        className={blocked ? 'urgent' : ''}
+        className={job.status === 'need_action' ? 'urgent' : ''}
         label={'会话急救 · ' + job.name}
         disabled={occupied || !job.interactive_auth.length}
         onClick={rescue}

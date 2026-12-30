@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from . import __version__
 from .config import OrbitConfig, load_config
-from .db import OrbitDB, now_str
+from .db import RETRY_LIMIT_PREFIX, OrbitDB, now_str
 from .notify import NotificationService
 from .plugins import PluginRegistry, PluginValidationError
 from .runner import OrbitEngine
@@ -51,6 +51,7 @@ class JobCreateReq(BaseModel):
     plugin_id: str
     cron: str = "0 8 * * *"
     random_delay_sec: int = 300
+    max_retries: int = Field(default=5, ge=1, le=99)
     proxy_id: str = "direct"
     notify_policy: str = "on_fail"
     enabled: bool = True
@@ -62,6 +63,8 @@ class JobUpdateReq(BaseModel):
     name: str | None = None
     cron: str | None = None
     random_delay_sec: int | None = None
+    max_retries: int | None = Field(default=None, ge=1, le=99)
+    reset_failures: bool | None = None
     proxy_id: str | None = None
     notify_policy: str | None = None
     enabled: bool | None = None
@@ -180,17 +183,18 @@ def create_app(config: OrbitConfig | None = None) -> FastAPI:
 
     def enrich_job(job: dict[str, Any], next_map: dict[str, str]) -> dict[str, Any]:
         pl = plugins.get(job["plugin_id"])
+        next_run = next_map.get(job["id"], "等待下次调度")
+        if not job["enabled"]:
+            next_run = "已停用"
+        elif reason := job.get("cooldown_reason"):
+            next_run = "已暂停（达到失败上限）" if reason.startswith(RETRY_LIMIT_PREFIX) else "已暂停（需人工介入）"
         return {
             **job,
             "plugin_name": pl.name if pl else job["plugin_id"],
             "needs_browser": pl.needs_browser if pl else False,
             "engine": pl.default_engine if pl else "http",
             "interactive_auth": pl.interactive_auth if pl else ["cookie"],
-            "next_run_at": (
-                "已停用"
-                if not job["enabled"]
-                else ("已暂停（冷却防锁号）" if job.get("cooldown_reason") else next_map.get(job["id"], "等待下次调度"))
-            ),
+            "next_run_at": next_run,
         }
 
     # ---------- Health ----------
@@ -327,6 +331,7 @@ def create_app(config: OrbitConfig | None = None) -> FastAPI:
             plugin_id=body.plugin_id,
             cron=cron_expr,
             random_delay_sec=body.random_delay_sec,
+            max_retries=body.max_retries,
             proxy_id=body.proxy_id,
             notify_policy=body.notify_policy,
             enabled=body.enabled,
@@ -363,6 +368,8 @@ def create_app(config: OrbitConfig | None = None) -> FastAPI:
             return engine.trigger_job(job_id, trigger="manual")
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.get("/api/jobs/{job_id}/runs", dependencies=[Depends(require_auth)])
     async def list_job_runs(job_id: str, limit: int = Query(20, ge=1, le=100)) -> list[dict[str, Any]]:

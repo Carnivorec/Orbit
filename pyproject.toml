@@ -1,6 +1,6 @@
 [project]
 name = "orbit"
-version = "0.1.1"
+version = "0.1.2"
 description = "Orbit — 自托管个人自动化调度台与共享能力底座（双引擎过盾、子进程沙箱插件、Passkey 认证与命名代理池）"
 readme = "README.md"
 requires-python = ">=3.12"

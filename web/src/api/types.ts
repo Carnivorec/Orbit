@@ -49,6 +49,7 @@ export interface JobDraft {
   enabled: boolean
   cron: string
   random_delay_sec: number
+  max_retries: number
   proxy_id: string
   notify_policy: Policy
   config: Config
@@ -62,6 +63,7 @@ export interface Job extends Omit<JobDraft, 'secrets'> {
   engine: string
   slot_tag: string | null
   cooldown_reason: string | null
+  consecutive_failures: number
   secret_keys: string[]
   last_run_at: string | null
   next_run_at: string | null

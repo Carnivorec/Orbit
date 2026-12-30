@@ -56,15 +56,18 @@ function status(job: Job, value: Status) {
   job.status = value
   job.streak_7d[6].status = value
 }
+function resetFailures(job: Job) {
+  job.consecutive_failures = 0
+  job.cooldown_reason = null
+}
+const reachedLimit = (job: Job) => job.cooldown_reason?.startsWith('连续失败已达上限')
 function nextRun(job: Job) {
   const [min, hour] = job.cron.split(' ')
-  return !job.enabled
-    ? '已停用'
-    : job.cooldown_reason
-      ? '暂停调度'
-      : /^\d+$/.test(min + hour)
-        ? '明天 ' + hour.padStart(2, '0') + ':' + min.padStart(2, '0')
-        : '按计划执行'
+  if (!job.enabled) return '已停用'
+  if (job.cooldown_reason) return reachedLimit(job) ? '已暂停（达到失败上限）' : '已暂停（需人工介入）'
+  return /^\d+$/.test(min + hour)
+    ? '明天 ' + hour.padStart(2, '0') + ':' + min.padStart(2, '0')
+    : '按计划执行'
 }
 function execute(job: Job, run: Run, initial = false) {
   if (job.needs_browser) active = job
@@ -93,6 +96,7 @@ function execute(job: Job, run: Run, initial = false) {
     job.last_duration_sec = run.duration_sec = duration / 1000 + (initial ? 12 : 0)
     run.finished_at = time()
     run.status = 'ok'
+    resetFailures(job)
     status(job, job.enabled ? 'ok' : 'disabled')
     if (active === job) {
       active = undefined
@@ -131,7 +135,7 @@ function launch(job: Job) {
 }
 function restore(id: string) {
   const job = findJob(id)
-  job.cooldown_reason = null
+  resetFailures(job)
   job.summary = '会话已恢复，可以重新执行'
   job.next_run_at = nextRun(job)
   job.slot_tag = job.engine
@@ -220,7 +224,7 @@ export const simulation: Client = {
     const count = (s: Status) => jobs.filter((j) => j.status === s).length
     return {
       ...session,
-      version: '0.1.0',
+      version: '0.1.2',
       server_time: time(),
       host_memory: { used_mb: 1920, total_mb: 3890, orbit_mb: 64 },
       browser_queue: {
@@ -258,6 +262,7 @@ export const simulation: Client = {
       secret_keys: Object.keys(secrets),
       slot_tag: null,
       cooldown_reason: null,
+      consecutive_failures: 0,
       last_run_at: null,
       next_run_at: null,
       last_duration_sec: null,
@@ -271,20 +276,20 @@ export const simulation: Client = {
     history.set(j.id, [])
     jobs.unshift(j)
   },
-  async patchJob(id, { secrets, ...changes }) {
-    const j = findJob(id),
-      toggled = changes.enabled !== undefined && changes.enabled !== j.enabled
+  async patchJob(id, { secrets, reset_failures, ...changes }) {
+    const j = findJob(id)
+    const toggled = changes.enabled !== undefined && changes.enabled !== j.enabled
+    const raisedLimit = reachedLimit(j) && changes.max_retries !== undefined &&
+      changes.max_retries > Math.max(j.max_retries, j.consecutive_failures)
+    const keys = Object.keys(secrets ?? {})
     Object.assign(j, changes)
-    if (toggled)
-      status(
-        j,
-        !j.enabled
-          ? 'disabled'
-          : j.cooldown_reason
-            ? 'need_action'
-            : (history.get(id)![0]?.status ?? 'idle'),
-      )
-    if (secrets) j.secret_keys = [...new Set([...j.secret_keys, ...Object.keys(secrets)])]
+    if (keys.length) j.secret_keys = [...new Set([...j.secret_keys, ...keys])]
+    if (toggled) j.status = j.enabled ? 'idle' : 'disabled'
+    if (reset_failures || keys.length || (toggled && j.enabled) || raisedLimit) {
+      if (j.cooldown_reason || ['need_action', 'failed', 'timeout'].includes(j.status))
+        j.status = j.enabled ? 'idle' : 'disabled'
+      resetFailures(j)
+    }
     j.next_run_at = nextRun(j)
   },
   async removeJob(id) {

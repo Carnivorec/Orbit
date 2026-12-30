@@ -28,7 +28,7 @@
   font-size: 12px;
   color: var(--muted);
 }
-.detail-status .controls {
+.detail-actions {
   margin-left: auto;
 }
 .detail-grid {
@@ -794,8 +794,8 @@ form:has(.channels) {
   .detail-status {
     gap: 7px;
   }
-  .detail-status span:nth-child(2) {
-    flex: 1;
+  .detail-meta {
+    flex: 1 0 12em;
   }
   .segments {
     gap: 2px;

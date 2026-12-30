@@ -237,6 +237,7 @@ export function JobDialog({ job, plugins, proxies, preset, clone, close }: Props
       name: text('name'),
       cron: text('cron'),
       random_delay_sec: Number(text('delay')),
+      max_retries: Number(text('max_retries')),
       config,
       secrets,
       proxy_id: text('proxy'),
@@ -262,11 +263,33 @@ export function JobDialog({ job, plugins, proxies, preset, clone, close }: Props
     <Modal title={job ? job.name : '新建实例'} kind={job ? 'drawer' : 'create-job'} close={close}>
       {job && (
         <div className="row detail-status">
-          <Badge status={job.status} />
-          <span>
+          <div className="row">
+            <Badge status={job.status} />
+            {job.consecutive_failures > 0 && (
+              <strong className="failed">失败 {job.consecutive_failures}/{job.max_retries}</strong>
+            )}
+          </div>
+          <span className="detail-meta">
             {job.engine} · {job.last_run_at || '尚未执行'}
           </span>
-          <Controls job={job} rescue={() => setOverlay('rescue')} />
+          <div className="row detail-actions">
+            {job.cooldown_reason && (
+              <button
+                type="button"
+                disabled={busy}
+                title={job.cooldown_reason}
+                onClick={() =>
+                  act(async () => {
+                    await api.patchJob(job.id, { reset_failures: true })
+                    await updateJobs()
+                  }, job.enabled ? '已恢复调度并重置失败计数' : '已重置失败计数，实例仍停用')
+                }
+              >
+                恢复调度
+              </button>
+            )}
+            <Controls job={job} rescue={() => setOverlay('rescue')} />
+          </div>
         </div>
       )}
       <div className={job ? 'detail-grid' : ''}>
@@ -321,19 +344,30 @@ export function JobDialog({ job, plugins, proxies, preset, clone, close }: Props
                 />
               </label>
               <label>
-                出口代理
-                <select
-                  name="proxy"
-                  defaultValue={job?.proxy_id || proxies.find((p) => p.is_default)?.id || 'direct'}
-                >
-                  {proxies.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
+                重试上限（次）
+                <input
+                  type="number"
+                  name="max_retries"
+                  min={1}
+                  max={99}
+                  required
+                  defaultValue={job?.max_retries ?? 5}
+                />
               </label>
             </div>
+            <label>
+              出口代理
+              <select
+                name="proxy"
+                defaultValue={job?.proxy_id || proxies.find((p) => p.is_default)?.id || 'direct'}
+              >
+                {proxies.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
             <fieldset>
               <legend>通知策略</legend>
               <div className="policy">

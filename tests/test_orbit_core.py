@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from orbit.api import create_app
 from orbit.config import OrbitConfig
+from orbit.db import OrbitDB
 from orbit.notify import should_notify
 from orbit.plugins import PluginRegistry, PluginValidationError
 from orbit.vault import SecretVault
@@ -69,6 +70,91 @@ def test_plugin_syntax_guard_rolls_back_on_error(tmp_path: Path) -> None:
     assert exc_info.value.line == 1
     # 确认原文件未被破坏
     assert reg.read_files(pl.id)["plugin.py"] == orig
+
+
+def test_job_retry_migration_preserves_existing_job(tmp_path: Path) -> None:
+    cfg = _make_config(tmp_path)
+    vault = SecretVault(cfg.secret_key_path)
+    db = OrbitDB(cfg.db_path, vault)
+    job = db.create_job(name="旧任务", plugin_id="demo", cron="0 8 * * *", secrets_map={"cookie": "a=b"})
+    with db.tx() as con:
+        con.execute("ALTER TABLE jobs DROP COLUMN max_retries")
+        con.execute("ALTER TABLE jobs DROP COLUMN consecutive_failures")
+
+    migrated = OrbitDB(cfg.db_path, vault)
+    assert migrated.get_job(job["id"]) == job
+    assert migrated.get_job_secrets(job["id"]) == {"cookie": "a=b"}
+    assert (job["max_retries"], job["consecutive_failures"]) == (5, 0)
+
+
+def test_job_retry_limit_and_recovery(tmp_path: Path) -> None:
+    cfg = _make_config(tmp_path)
+    (cfg.tasks_dir / "offline.py").write_text(
+        'from orbit_sdk import TaskResult\n'
+        'META = {"id": "offline", "name": "离线任务", "default_engine": "http"}\n'
+        'def run(ctx): return TaskResult.failed("离线失败")\n',
+        encoding="utf-8",
+    )
+    app = create_app(cfg)
+    with TestClient(app) as client:
+        code, _ = app.state.auth.issue_one_time_token("login_code", ttl_sec=300)
+        client.post("/api/auth/recovery/login", json={"code": code}).raise_for_status()
+        draft = {"name": "离线实例", "plugin_id": "offline", "cron": "0 8 29 2 *"}
+        assert client.post("/api/jobs", json={**draft, "max_retries": 0}).status_code == 422
+        job = client.post("/api/jobs", json={**draft, "max_retries": 2}).raise_for_status().json()
+        url = f"/api/jobs/{job['id']}"
+        assert client.patch(url, json={"max_retries": 100}).status_code == 422
+
+        for count in (1, 2):
+            client.post(f"{url}/run").raise_for_status()
+            for _ in range(60):
+                job = client.get("/api/jobs").json()[0]
+                if job["status"] != "running":
+                    break
+                time.sleep(0.1)
+            assert job["status"] == "failed"
+            assert (job["consecutive_failures"], job["max_retries"]) == (count, 2)
+            scheduled = app.state.engine.scheduler.get_job(f"job:{job['id']}")
+            if count == 1:
+                assert job["cooldown_reason"] is None and scheduled is not None
+        assert scheduled is None
+        assert job["cooldown_reason"] == "连续失败已达上限（2/2 次），已暂停调度：离线失败"
+        assert job["next_run_at"] == "已暂停（达到失败上限）"
+        assert client.post(f"{url}/run").status_code == 409
+        assert len(client.get(f"{url}/runs").json()) == 2
+        restored = client.patch(url, json={"reset_failures": True}).json()
+        assert restored["consecutive_failures"] == 0 and restored["cooldown_reason"] is None
+        assert restored["status"] == "idle"
+        assert app.state.engine.scheduler.get_job(f"job:{job['id']}") is not None
+
+
+def test_retry_counter_transitions(tmp_path: Path) -> None:
+    app = create_app(_make_config(tmp_path))
+    db = app.state.db
+    jid = db.create_job(name="离线任务", plugin_id="demo", cron="0 8 * * *", max_retries=2)["id"]
+
+    def finish(status: str, reason: str | None = None):
+        db.finish_run(
+            run_id=db.create_run(job_id=jid), job_id=jid, status=status,
+            duration_sec=1, summary="测试", logs=[], cooldown_reason=reason,
+        )
+        return db.get_job(jid)
+
+    for success in ("ok", "partial"):
+        assert finish("failed")["consecutive_failures"] == 1
+        assert finish(success)["consecutive_failures"] == 0
+    assert finish("need_action", "请扫码")["cooldown_reason"] == "请扫码"
+    assert db.update_job(jid, {"max_retries": 3, "secrets": {}})["cooldown_reason"] == "请扫码"
+    db.update_job(jid, {"reset_failures": True, "max_retries": 1})
+
+    for patch in ({"enabled": True}, {"secrets": {"password": "new"}}, None, {"max_retries": 2}):
+        paused = finish("timeout")
+        assert paused["status"] == "timeout" and paused["cooldown_reason"]
+        if patch == {"enabled": True}:
+            db.update_job(jid, {"enabled": False})
+        restored = db.update_job(jid, patch) if patch else app.state.engine.rescue_cookie(jid, "SID=abc")
+        assert restored["consecutive_failures"] == 0 and restored["cooldown_reason"] is None
+        assert restored["status"] == ("idle" if patch else "ok")
 
 
 def test_api_auth_isolation_and_full_lifecycle(tmp_path: Path) -> None:

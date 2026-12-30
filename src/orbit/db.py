@@ -16,6 +16,11 @@ from typing import Any
 from .vault import SecretVault
 
 CST = timezone(timedelta(hours=8))
+RETRY_LIMIT_PREFIX = "连续失败已达上限"
+
+
+def _clamp_retries(value: int) -> int:
+    return max(1, min(99, int(value)))
 
 
 def now_str() -> str:
@@ -85,6 +90,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     status TEXT NOT NULL DEFAULT 'ok',
     cron TEXT NOT NULL DEFAULT '0 8 * * *',
     random_delay_sec INTEGER NOT NULL DEFAULT 300,
+    max_retries INTEGER NOT NULL DEFAULT 5,
+    consecutive_failures INTEGER NOT NULL DEFAULT 0,
     proxy_id TEXT NOT NULL DEFAULT 'direct',
     notify_policy TEXT NOT NULL DEFAULT 'on_fail',
     slot_tag TEXT NOT NULL DEFAULT '',
@@ -159,6 +166,11 @@ class OrbitDB:
     def _init_schema(self) -> None:
         with self.tx() as con:
             con.executescript(SCHEMA_SQL)
+            columns = {row["name"] for row in con.execute("PRAGMA table_info(jobs)")}
+            if "max_retries" not in columns:
+                con.execute("ALTER TABLE jobs ADD COLUMN max_retries INTEGER NOT NULL DEFAULT 5")
+            if "consecutive_failures" not in columns:
+                con.execute("ALTER TABLE jobs ADD COLUMN consecutive_failures INTEGER NOT NULL DEFAULT 0")
             # 确保内置直连代理存在
             row = con.execute("SELECT id FROM proxies WHERE id='direct'").fetchone()
             if row is None:
@@ -336,6 +348,8 @@ class OrbitDB:
             "status": r["status"],
             "cron": r["cron"],
             "random_delay_sec": int(r["random_delay_sec"]),
+            "max_retries": int(r["max_retries"]),
+            "consecutive_failures": int(r["consecutive_failures"]),
             "proxy_id": r["proxy_id"],
             "notify_policy": r["notify_policy"],
             "slot_tag": r["slot_tag"],
@@ -404,6 +418,7 @@ class OrbitDB:
         plugin_id: str,
         cron: str,
         random_delay_sec: int = 300,
+        max_retries: int = 5,
         proxy_id: str = "direct",
         notify_policy: str = "on_fail",
         enabled: bool = True,
@@ -417,9 +432,9 @@ class OrbitDB:
         sec_enc = self.vault.encrypt_json(clean_secrets) if clean_secrets else ""
         with self.tx() as con:
             con.execute(
-                """INSERT INTO jobs (id, name, plugin_id, enabled, status, cron, random_delay_sec,
+                """INSERT INTO jobs (id, name, plugin_id, enabled, status, cron, random_delay_sec, max_retries,
                    proxy_id, notify_policy, config_json, secrets_enc, summary, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     jid,
                     name.strip(),
@@ -428,6 +443,7 @@ class OrbitDB:
                     "ok" if enabled else "disabled",
                     cron.strip(),
                     max(0, int(random_delay_sec)),
+                    _clamp_retries(max_retries),
                     proxy_id or "direct",
                     notify_policy if notify_policy in ("on_fail", "on_success", "always", "silent") else "on_fail",
                     json.dumps(config or {}, ensure_ascii=False),
@@ -443,50 +459,49 @@ class OrbitDB:
         existing = self.get_job(job_id)
         if not existing:
             return None
-        fields: list[str] = []
-        values: list[Any] = []
-        for col in ("name", "cron", "proxy_id", "notify_policy", "slot_tag", "cooldown_reason", "status", "summary"):
-            if col in patch:
-                fields.append(f"{col}=?")
-                values.append(patch[col])
-        if "enabled" in patch:
-            en = bool(patch["enabled"])
-            fields.append("enabled=?")
-            values.append(1 if en else 0)
-            if "status" not in patch:
-                fields.append("status=?")
-                values.append("ok" if en else "disabled")
+        columns = ("name", "cron", "proxy_id", "notify_policy", "slot_tag", "cooldown_reason", "status", "summary")
+        changes = {col: patch[col] for col in columns if col in patch}
+        enabled = patch["enabled"] if patch.get("enabled") is not None else existing["enabled"]
+        if enabled != existing["enabled"]:
+            changes["enabled"] = int(enabled)
+            changes.setdefault("status", "idle" if enabled else "disabled")
+        reset = patch.get("reset_failures") or (enabled and not existing["enabled"])
+        if patch.get("max_retries") is not None:
+            limit = _clamp_retries(patch["max_retries"])
+            changes["max_retries"] = limit
+            if (
+                limit > existing["max_retries"]
+                and limit > existing["consecutive_failures"]
+                and (existing["cooldown_reason"] or "").startswith(RETRY_LIMIT_PREFIX)
+            ):
+                reset = True
         if "random_delay_sec" in patch:
-            fields.append("random_delay_sec=?")
-            values.append(max(0, int(patch["random_delay_sec"])))
+            changes["random_delay_sec"] = max(0, int(patch["random_delay_sec"]))
         if "config" in patch and isinstance(patch["config"], dict):
-            fields.append("config_json=?")
-            values.append(json.dumps(patch["config"], ensure_ascii=False))
-        secrets_updated = False
-        if "secrets" in patch and isinstance(patch["secrets"], dict):
+            changes["config_json"] = json.dumps(patch["config"], ensure_ascii=False)
+        if patch.get("secrets"):
             merged = self.get_job_secrets(job_id)
+            secrets_updated = False
             for k, v in patch["secrets"].items():
-                if v is None:
-                    merged.pop(k, None)
-                elif str(v) != "":
+                if v is None and k in merged:
+                    del merged[k]
+                    secrets_updated = True
+                elif v is not None and str(v) != "":
                     merged[str(k)] = str(v)
                     secrets_updated = True
-            fields.append("secrets_enc=?")
-            values.append(self.vault.encrypt_json(merged) if merged else "")
-        if secrets_updated and (existing.get("cooldown_reason") or existing.get("status") == "need_action"):
-            if "cooldown_reason" not in patch:
-                fields.append("cooldown_reason=?")
-                values.append(None)
-            if "status" not in patch and "enabled" not in patch:
-                fields.append("status=?")
-                values.append("idle" if existing["enabled"] else "disabled")
+            if secrets_updated:
+                changes["secrets_enc"] = self.vault.encrypt_json(merged) if merged else ""
+                reset = True
+        if reset:
+            changes.update(consecutive_failures=0, cooldown_reason=None)
+            if existing["cooldown_reason"] or existing["status"] in ("need_action", "failed", "timeout"):
+                changes.setdefault("status", "idle" if enabled else "disabled")
 
-        if fields:
-            fields.append("updated_at=?")
-            values.append(now_str())
-            values.append(job_id)
+        if changes:
+            changes["updated_at"] = now_str()
+            fields = ", ".join(f"{col}=?" for col in changes)
             with self.tx() as con:
-                con.execute(f"UPDATE jobs SET {', '.join(fields)} WHERE id=?", values)
+                con.execute(f"UPDATE jobs SET {fields} WHERE id=?", (*changes.values(), job_id))
         return self.get_job(job_id)
 
     def delete_job(self, job_id: str) -> bool:
@@ -523,7 +538,8 @@ class OrbitDB:
         cooldown_reason: str | None = None,
         slot_tag: str | None = None,
         notified: bool = False,
-    ) -> None:
+    ) -> str | None:
+        """记录结果并返回最终冷却原因，按执行结束时的任务配置判断上限。"""
         ts = now_str()
         with self.tx() as con:
             con.execute(
@@ -540,12 +556,27 @@ class OrbitDB:
                     run_id,
                 ),
             )
+            job = con.execute(
+                "SELECT consecutive_failures, max_retries FROM jobs WHERE id=?", (job_id,)
+            ).fetchone()
+            if not job:
+                return None
+            failures = job["consecutive_failures"]
+            if status in ("ok", "partial"):
+                failures = 0
+                cooldown_reason = None
+            elif status in ("failed", "timeout"):
+                failures += 1
+                limit = job["max_retries"]
+                if failures >= limit:
+                    cooldown_reason = f"{RETRY_LIMIT_PREFIX}（{failures}/{limit} 次），已暂停调度：{summary}"
             job_fields = [
                 "status=?",
                 "last_run_at=?",
                 "last_duration_sec=?",
                 "summary=?",
                 "latest_run_id=?",
+                "consecutive_failures=?",
                 "cooldown_reason=?",
                 "updated_at=?",
             ]
@@ -555,6 +586,7 @@ class OrbitDB:
                 round(duration_sec, 2),
                 summary,
                 run_id,
+                failures,
                 cooldown_reason,
                 ts,
             ]
@@ -563,6 +595,7 @@ class OrbitDB:
                 job_vals.append(slot_tag)
             job_vals.append(job_id)
             con.execute(f"UPDATE jobs SET {', '.join(job_fields)} WHERE id=?", job_vals)
+            return cooldown_reason
 
     def list_runs(self, job_id: str, *, limit: int = 20) -> list[dict[str, Any]]:
         with self.tx() as con:

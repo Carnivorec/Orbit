@@ -82,7 +82,7 @@ const remote = {
   overview: () => request<Overview>('overview'),
   jobs: () => request<Job[]>('jobs'),
   createJob: (draft: JobDraft) => request('jobs', 'POST', draft),
-  patchJob: (id: string, changes: Partial<Omit<JobDraft, 'plugin_id'>>) =>
+  patchJob: (id: string, changes: Partial<Omit<JobDraft, 'plugin_id'>> & { reset_failures?: boolean }) =>
     request(job(id), 'PATCH', changes),
   removeJob: (id: string) => request(job(id), 'DELETE'),
   run: (id: string) =>
