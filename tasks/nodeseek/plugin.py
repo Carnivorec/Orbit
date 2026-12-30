@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import time
 
 from orbit_sdk import TaskContext, TaskResult
 
@@ -111,7 +110,7 @@ def _login_in_browser(ctx: TaskContext, page, account: str, password: str, totp_
     page.on("response", _on_resp)
     try:
         page.goto(f"{BASE_URL}/signIn.html", wait_until="domcontentloaded", timeout=25000)
-        time.sleep(1.2)
+        page.wait_for_timeout(1200)
         if _is_cf_gate_active(page):
             if not ctx.solvers.turnstile(page, timeout=50.0):
                 shot = ctx.save_screenshot(page, "turnstile_login_gate_timeout")
@@ -143,16 +142,14 @@ def _login_in_browser(ctx: TaskContext, page, account: str, password: str, totp_
         signin_api_res.clear()
         page.locator(btn_sel).first.click()
 
+        # 必须使用 page.wait_for_timeout 驱动 Playwright 事件循环处理网络回调与跳转，不可用阻塞式的 time.sleep
         for _ in range(22):
-            time.sleep(0.8)
+            page.wait_for_timeout(800)
             if signin_api_res:
                 latest = signin_api_res[-1]
                 if latest.get("success") and not latest.get("need2FA"):
-                    ctx.log.info("NodeSeek 账密登录接口验证成功")
-                    time.sleep(1.5)
-                    if "signIn" in (page.url or ""):
-                        page.goto(f"{BASE_URL}/board", wait_until="domcontentloaded", timeout=25000)
-                        time.sleep(1.5)
+                    ctx.log.info("NodeSeek 账密登录验证通过")
+                    page.wait_for_timeout(1500)
                     return True, None
                 if latest.get("need2FA") or page.locator("[id='2fa']").count() > 0:
                     if not totp_secret:
@@ -168,15 +165,12 @@ def _login_in_browser(ctx: TaskContext, page, account: str, password: str, totp_
                     signin_api_res.clear()
                     page.locator(btn_sel).first.click()
                     for _ in range(18):
-                        time.sleep(0.8)
+                        page.wait_for_timeout(800)
                         if signin_api_res:
                             res2 = signin_api_res[-1]
                             if res2.get("success"):
                                 ctx.log.info("NodeSeek 2FA 二步验证通过")
-                                time.sleep(1.5)
-                                if "signIn" in (page.url or ""):
-                                    page.goto(f"{BASE_URL}/board", wait_until="domcontentloaded", timeout=25000)
-                                    time.sleep(1.5)
+                                page.wait_for_timeout(1500)
                                 return True, None
                             err_2fa = res2.get("message") or "2FA 验证未通过"
                             return False, TaskResult.need_action(
@@ -214,15 +208,17 @@ def _login_in_browser(ctx: TaskContext, page, account: str, password: str, totp_
             pass
 
 
-def _post_attendance_in_page(page, random_flag: bool) -> dict:
-    att_url = f"/api/attendance?random={'true' if random_flag else 'false'}"
-    return page.evaluate(
-        """async (u) => {
-            const r = await fetch(u, { method: 'POST', credentials: 'include', headers: { 'Accept': 'application/json' } });
-            return { status: r.status, text: await r.text() };
-        }""",
-        att_url,
-    )
+def _wait_board_ready(page) -> str:
+    """等待 /board 签到组件完成加载（脱离 Loading 态），返回页面可见文本。"""
+    for _ in range(18):
+        page.wait_for_timeout(700)
+        try:
+            txt = page.locator("body").inner_text()
+        except Exception:
+            continue
+        if any(k in txt for k in ("今日签到获得鸡腿", "今日还未签到", "试试手气", "登录后签到")):
+            return txt
+    return page.locator("body").inner_text()
 
 
 def run(ctx: TaskContext) -> TaskResult:
@@ -252,38 +248,86 @@ def run(ctx: TaskContext) -> TaskResult:
             shot = ctx.save_screenshot(page, "turnstile_timeout")
             return TaskResult.failed("Cloudflare Turnstile 验证超时（建议检查代理出口）", screenshot=shot)
 
-        time.sleep(2.0)
-        res = _post_attendance_in_page(page, random_flag)
-        ctx.log.info(f"浏览器内签到响应: HTTP {res['status']} {res['text'][:120]}")
+        board_txt = _wait_board_ready(page)
+        need_relogin = (
+            "登录后签到" in board_txt
+            or "signIn" in (page.url or "")
+            or page.locator("a[href*='signIn']").count() > 0
+        )
 
-        # 若服务端判定会话未登录或已失效（如 USER NOT FOUND），直接走账密自动重登并补发签到
-        low = str(res.get("text") or "").lower()
-        if any(k in low for k in AUTH_EXPIRED_MARKERS) or "signIn" in (page.url or ""):
+        if need_relogin:
             ok_login, err_res = _login_in_browser(ctx, page, account, password, totp_secret)
             if not ok_login:
                 return err_res
-            ctx.session.save_from_browser(br)
-            res = _post_attendance_in_page(page, random_flag)
-            ctx.log.info(f"重登后签到响应: HTTP {res['status']} {res['text'][:120]}")
-            low = str(res.get("text") or "").lower()
-        else:
-            ctx.session.save_from_browser(br)
+            page.goto(f"{BASE_URL}/board", wait_until="domcontentloaded", timeout=25000)
+            if not ctx.solvers.turnstile(page, timeout=40.0):
+                shot = ctx.save_screenshot(page, "turnstile_board_after_login")
+                return TaskResult.failed("登录后返回签到页 Turnstile 超时", screenshot=shot)
+            board_txt = _wait_board_ready(page)
 
-        body_txt = page.locator("body").inner_text()
-        m_drum = re.search(r"鸡腿\s*(\d+)", body_txt)
-        drum_info = f"（当前鸡腿 {m_drum.group(1)}）" if m_drum else ""
+        ctx.session.save_from_browser(br)
 
+        # 1) 已签到状态：直接解析页面展示的今日收益与排名
+        m_done = re.search(r"今日签到获得鸡腿\s*(\d+)\s*个(?:，当前排名第\s*(\d+))?", board_txt)
+        if m_done:
+            gain = m_done.group(1)
+            rank_part = f" · 排名第 {m_done.group(2)}" if m_done.group(2) else ""
+            return TaskResult.ok(f"今日已签到（获得 {gain} 个鸡腿{rank_part}）", slot_tag="Camoufox")
+
+        # 2) 待签到状态：点击页面原生签到按钮（由页面主世界 fog 签名自动附加认证头）
+        target_label = "试试手气" if random_flag else "鸡腿"
+        btn = page.locator(f"button.btn:has-text('{target_label}')").first
+        if btn.count() == 0:
+            btn = page.locator("button.btn").first
+        if btn.count() == 0:
+            shot = ctx.save_screenshot(page, "signin_btn_missing")
+            return TaskResult.failed("NodeSeek 签到页未找到签到按钮，请检查现场截图", screenshot=shot)
+
+        att_api_res: list[dict] = []
+
+        def _on_att_resp(resp) -> None:
+            if "/api/attendance" in (resp.url or "") and "/board" not in (resp.url or ""):
+                try:
+                    data = resp.json()
+                    if isinstance(data, dict):
+                        att_api_res.append({"status": resp.status, "data": data})
+                except Exception:
+                    pass
+
+        page.on("response", _on_att_resp)
         try:
-            import json
+            btn.click()
+            for _ in range(16):
+                page.wait_for_timeout(750)
+                if att_api_res:
+                    break
+        finally:
+            try:
+                page.remove_listener("response", _on_att_resp)
+            except Exception:
+                pass
 
-            j = json.loads(res.get("text") or "{}")
-            m = str(j.get("message") or j.get("msg") or "")
-            if j.get("success") or any(k in m.lower() for k in ALREADY_MARKERS):
-                return TaskResult.ok(f"{m or '签到完成'}{drum_info}", slot_tag="Camoufox")
-        except Exception:
-            pass
-        if res.get("status") == 200 or any(k in low for k in ALREADY_MARKERS):
-            return TaskResult.ok(f"NodeSeek 签到完成{drum_info}", slot_tag="Camoufox")
+        ctx.session.save_from_browser(br)
+        page.wait_for_timeout(1200)
+        after_txt = page.locator("body").inner_text()
+
+        if att_api_res:
+            entry = att_api_res[-1]
+            data = entry["data"]
+            ctx.log.info(f"浏览器原生签到响应: HTTP {entry['status']} {data}")
+            m = str(data.get("message") or data.get("msg") or "").strip()
+            cur_coin = data.get("current")
+            coin_part = f"（当前鸡腿 {cur_coin}）" if cur_coin is not None else ""
+            if data.get("success") or any(k in m.lower() for k in ALREADY_MARKERS):
+                return TaskResult.ok(f"{m or '签到成功'}{coin_part}", slot_tag="Camoufox")
+            if m:
+                return TaskResult.failed(f"NodeSeek 签到未通过：{m}")
+
+        m_after = re.search(r"今日签到获得鸡腿\s*(\d+)\s*个(?:，当前排名第\s*(\d+))?", after_txt)
+        if m_after:
+            gain = m_after.group(1)
+            rank_part = f" · 排名第 {m_after.group(2)}" if m_after.group(2) else ""
+            return TaskResult.ok(f"签到成功：获得 {gain} 个鸡腿{rank_part}", slot_tag="Camoufox")
 
         shot = ctx.save_screenshot(page, "attendance_failed")
-        return TaskResult.failed(f"NodeSeek 浏览器签到返回异常: HTTP {res.get('status')}", screenshot=shot)
+        return TaskResult.failed("NodeSeek 点击签到后未收到成功回执，请检查现场截图", screenshot=shot)
