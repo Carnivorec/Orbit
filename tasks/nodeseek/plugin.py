@@ -30,12 +30,45 @@ ALREADY_MARKERS = ("已完成签到", "请勿重复操作", "已经签到", "alr
 AUTH_EXPIRED_MARKERS = ("未登录", "login", "unauthorized", "无效", "user not found")
 
 
+def _format_board_record(board_data: dict) -> str | None:
+    rec = board_data.get("record")
+    if not isinstance(rec, dict) or rec.get("gain") is None:
+        return None
+    gain = rec.get("gain")
+    order = board_data.get("order")
+    total = board_data.get("total")
+    if order and total:
+        return f"今日签到获得 {gain} 个鸡腿 · 排名 {order} / {total}"
+    if order:
+        return f"今日签到获得 {gain} 个鸡腿 · 排名第 {order}"
+    return f"今日签到获得 {gain} 个鸡腿"
+
+
 def _try_http_attendance(ctx: TaskContext, cookies: dict[str, str], random_flag: bool) -> tuple[bool, str, bool]:
     if not cookies:
         return False, "无可用 Cookie", True
-    url = f"{BASE_URL}/api/attendance?random={'true' if random_flag else 'false'}"
     sess = ctx.curl_session()
     try:
+        # 1) 先用对齐 Firefox 指纹的纯 HTTP 查询今日签到看板记录（已签到时 0.4s 直接拿回真实收益与排名，免开浏览器）
+        try:
+            r_board = sess.get(
+                f"{BASE_URL}/api/attendance/board?page=1",
+                cookies=cookies,
+                allow_redirects=False,
+                headers={
+                    "Referer": f"{BASE_URL}/board",
+                    "Accept": "application/json, text/plain, */*",
+                },
+            )
+            if r_board.status_code == 200 and "application/json" in (r_board.headers.get("content-type") or "").lower():
+                rec_msg = _format_board_record(r_board.json())
+                if rec_msg:
+                    return True, rec_msg, False
+        except Exception:
+            pass
+
+        # 2) 今日尚未签到时尝试纯 HTTP 提交；若遇 303/403 (CF Bot Management / fog 签名) 自动回退 Camoufox
+        url = f"{BASE_URL}/api/attendance?random={'true' if random_flag else 'false'}"
         resp = sess.post(
             url,
             cookies=cookies,
@@ -208,6 +241,22 @@ def _login_in_browser(ctx: TaskContext, page, account: str, password: str, totp_
             pass
 
 
+def _fetch_board_record_in_page(page) -> str | None:
+    try:
+        data = page.evaluate(
+            """async () => {
+                const r = await fetch('/api/attendance/board?page=1', { credentials: 'include' });
+                if (!r.ok) return null;
+                return await r.json();
+            }"""
+        )
+        if isinstance(data, dict):
+            return _format_board_record(data)
+    except Exception:
+        pass
+    return None
+
+
 def _wait_board_ready(page) -> str:
     """等待 /board 签到组件完成加载（脱离 Loading 态），返回页面可见文本。"""
     for _ in range(18):
@@ -267,14 +316,23 @@ def run(ctx: TaskContext) -> TaskResult:
 
         ctx.session.save_from_browser(br)
 
-        # 1) 已签到状态：直接解析页面展示的今日收益与排名
+        # 1) 已签到状态：优先读取 /api/attendance/board?page=1 权威签到记录，其次解析页面文本
+        rec_msg = _fetch_board_record_in_page(page)
+        if rec_msg:
+            return TaskResult.ok(rec_msg, slot_tag="Camoufox")
         m_done = re.search(r"今日签到获得鸡腿\s*(\d+)\s*个(?:，当前排名第\s*(\d+))?", board_txt)
         if m_done:
             gain = m_done.group(1)
             rank_part = f" · 排名第 {m_done.group(2)}" if m_done.group(2) else ""
-            return TaskResult.ok(f"今日已签到（获得 {gain} 个鸡腿{rank_part}）", slot_tag="Camoufox")
+            return TaskResult.ok(f"今日签到获得 {gain} 个鸡腿{rank_part}", slot_tag="Camoufox")
 
-        # 2) 待签到状态：点击页面原生签到按钮（由页面主世界 fog 签名自动附加认证头）
+        # 2) 待签到状态：等待并点击页面原生签到按钮（由页面主世界 fog 签名自动附加认证头）
+        try:
+            page.wait_for_selector("button.btn", state="visible", timeout=10000)
+        except Exception:
+            rec_retry = _fetch_board_record_in_page(page)
+            if rec_retry:
+                return TaskResult.ok(rec_retry, slot_tag="Camoufox")
         target_label = "试试手气" if random_flag else "鸡腿"
         btn = page.locator(f"button.btn:has-text('{target_label}')").first
         if btn.count() == 0:
@@ -322,6 +380,10 @@ def run(ctx: TaskContext) -> TaskResult:
                 return TaskResult.ok(f"{m or '签到成功'}{coin_part}", slot_tag="Camoufox")
             if m:
                 return TaskResult.failed(f"NodeSeek 签到未通过：{m}")
+
+        rec_after = _fetch_board_record_in_page(page)
+        if rec_after:
+            return TaskResult.ok(rec_after, slot_tag="Camoufox")
 
         m_after = re.search(r"今日签到获得鸡腿\s*(\d+)\s*个(?:，当前排名第\s*(\d+))?", after_txt)
         if m_after:
