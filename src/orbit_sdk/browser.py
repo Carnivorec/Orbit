@@ -20,6 +20,124 @@ Object.defineProperty(navigator, 'languages', { get: () => ['zh-CN', 'zh', 'en-U
 """
 
 
+_TRANSIENT_CF_COOKIES = frozenset({"__cf_ob"})
+
+
+def _cookie_expires(item: dict[str, Any]) -> float:
+    raw = item.get("expires")
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        return float(raw)
+    return -1.0
+
+
+def _domain_covers(parent_domain: str, child_domain: str) -> bool:
+    """判断泛域名 parent_domain（以 '.' 开头）是否覆盖具体域名 child_domain。"""
+    p = parent_domain.strip().lower()
+    c = child_domain.strip().lower()
+    if not p.startswith(".") or not c or c == p:
+        return False
+    root = p[1:]
+    c_clean = c.lstrip(".")
+    return c_clean == root or c_clean.endswith(p)
+
+
+def sanitize_storage_state(payload: dict[str, Any], *, now: float | None = None) -> dict[str, Any]:
+    """清洗 Playwright storage_state：去除瞬态 __cf_ob、合并重复 cf_clearance 及泛域导入残留冲突。"""
+    if not isinstance(payload, dict):
+        return {"cookies": [], "origins": []}
+    raw_cookies = payload.get("cookies")
+    if not isinstance(raw_cookies, list):
+        return {**payload, "cookies": []}
+
+    cur_ts = time.time() if now is None else float(now)
+
+    # 1) 过滤非法/已过期/瞬态 __cf_ob，并按 (name, domain, path) 精确去重（优先有 expires 且更新，其次靠后条目）
+    exact_map: dict[tuple[str, str, str], tuple[int, dict[str, Any]]] = {}
+    for idx, item in enumerate(raw_cookies):
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        domain = str(item.get("domain") or "").strip()
+        path = str(item.get("path") or "/")
+        if not name or not domain or name in _TRANSIENT_CF_COOKIES:
+            continue
+        exp = _cookie_expires(item)
+        if exp > 0 and exp < cur_ts:
+            continue
+        key = (name, domain.lower(), path)
+        prev = exact_map.get(key)
+        if prev is None:
+            exact_map[key] = (idx, item)
+            continue
+        prev_idx, prev_item = prev
+        prev_exp = _cookie_expires(prev_item)
+        # 有真实过期时间优于会话态(-1)；同为持久化时取更晚过期的；相同则取后写入的
+        prev_rank = (1 if prev_exp > 0 else 0, prev_exp, prev_idx)
+        cur_rank = (1 if exp > 0 else 0, exp, idx)
+        if cur_rank >= prev_rank:
+            exact_map[key] = (idx, item)
+
+    deduped = [item for _, item in sorted(exact_map.values(), key=lambda pair: pair[0])]
+
+    # 2) 消解父泛域与具体子域的同名同路径冲突：
+    #    a) 手动急救导入的泛域会话 Cookie (expires <= 0, 非 httpOnly) 遇到同站子域真实服务端 Cookie (expires > 0 或 httpOnly) 时丢弃旧泛域项
+    #    b) cf_clearance 在同一父子域树内仅保留最新一条
+    drop_indices: set[int] = set()
+    for i, item in enumerate(deduped):
+        name = str(item.get("name") or "").strip()
+        dom = str(item.get("domain") or "").strip().lower()
+        path = str(item.get("path") or "/")
+        exp = _cookie_expires(item)
+
+        if name == "cf_clearance":
+            for j, other in enumerate(deduped):
+                if i == j or str(other.get("name") or "").strip() != "cf_clearance" or str(other.get("path") or "/") != path:
+                    continue
+                odom = str(other.get("domain") or "").strip().lower()
+                if _domain_covers(dom, odom) or _domain_covers(odom, dom):
+                    oexp = _cookie_expires(other)
+                    if (1 if oexp > 0 else 0, oexp, j) > (1 if exp > 0 else 0, exp, i):
+                        drop_indices.add(i)
+                        break
+            continue
+
+        if dom.startswith(".") and exp <= 0 and not bool(item.get("httpOnly")):
+            for j, other in enumerate(deduped):
+                if i == j or str(other.get("name") or "").strip() != name or str(other.get("path") or "/") != path:
+                    continue
+                odom = str(other.get("domain") or "").strip().lower()
+                if _domain_covers(dom, odom) and (_cookie_expires(other) > 0 or bool(other.get("httpOnly"))):
+                    drop_indices.add(i)
+                    break
+
+    cleaned = [item for i, item in enumerate(deduped) if i not in drop_indices]
+    return {**payload, "cookies": cleaned}
+
+
+def sanitize_storage_state_file(state_path: Path) -> bool:
+    """原地原子净化 storage_state.json；有实际变更时返回 True。"""
+    if not state_path.exists():
+        return False
+    try:
+        raw_text = state_path.read_text(encoding="utf-8")
+        data = json.loads(raw_text)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    cleaned = sanitize_storage_state(data)
+    if cleaned == data:
+        return False
+    tmp = state_path.with_name(state_path.name + ".tmp")
+    tmp.write_text(json.dumps(cleaned, ensure_ascii=False, indent=2), encoding="utf-8")
+    if os.name == "posix":
+        os.chmod(tmp, 0o600)
+    os.replace(tmp, state_path)
+    if os.name == "posix":
+        os.chmod(state_path, 0o600)
+    return True
+
+
 def _detect_chromium() -> str | None:
     env_path = os.environ.get("ORBIT_CHROMIUM_PATH") or os.environ.get("CHROMIUM_PATH")
     if env_path and Path(env_path).exists():
@@ -115,6 +233,7 @@ class BrowserHandle:
         self._state_path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self._state_path.with_suffix(".tmp")
         self.context.storage_state(path=str(tmp))
+        sanitize_storage_state_file(tmp)
         if os.name == "posix":
             os.chmod(tmp, 0o600)
         os.replace(tmp, self._state_path)
@@ -226,6 +345,7 @@ class BrowserManager:
                     "timezone_id": "Asia/Shanghai",
                 }
                 if self.state_path and self.state_path.exists():
+                    sanitize_storage_state_file(self.state_path)
                     ctx_kwargs["storage_state"] = str(self.state_path)
                 self._context = self._browser.new_context(**ctx_kwargs)
                 if self._log:
@@ -269,6 +389,7 @@ class BrowserManager:
             "user_agent": self.user_agent,
         }
         if self.state_path and self.state_path.exists():
+            sanitize_storage_state_file(self.state_path)
             ctx_kwargs["storage_state"] = str(self.state_path)
         self._context = self._browser.new_context(**ctx_kwargs)
         self._context.add_init_script(STEALTH_INIT_SCRIPT)

@@ -157,7 +157,15 @@ function History({ job }: { job: Job }) {
               >
                 <Badge status={r.status} />
                 <time>{r.started_at.replace('T', ' ').slice(5, 19)}</time>
-                <span>{r.trigger === 'manual' ? '手动' : r.trigger === 'cron' ? '定时' : r.trigger}</span>
+                <span>
+                  {r.trigger === 'manual'
+                    ? '手动'
+                    : r.trigger === 'cron'
+                      ? '定时'
+                      : r.trigger === 'retry'
+                        ? '重试'
+                        : r.trigger}
+                </span>
               </button>
             ))}
           </div>
@@ -266,7 +274,10 @@ export function JobDialog({ job, plugins, proxies, preset, clone, close }: Props
           <div className="row">
             <Badge status={job.status} />
             {job.consecutive_failures > 0 && (
-              <strong className="failed">失败 {job.consecutive_failures}/{job.max_retries}</strong>
+              <strong className="failed">
+                失败 {job.consecutive_failures}/{job.max_retries}
+                {job.retry_at ? ' · 待重试' : ''}
+              </strong>
             )}
           </div>
           <span className="detail-meta">

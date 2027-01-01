@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, Mock, call
 
 import pytest
 
-from orbit_sdk.browser import BrowserHandle
+from orbit_sdk.browser import BrowserHandle, sanitize_storage_state, sanitize_storage_state_file
 from orbit_sdk.context import SessionStore, TaskContext, _normalize_curl_proxy, resolve_curl_impersonate
 from orbit_sdk.solvers import _CHALLENGE_STATE_JS, _TURNSTILE_BOX_JS, Solvers
 
@@ -670,3 +670,98 @@ def test_nodeseek_board_login_signals_and_session_save(monkeypatch) -> None:
         assert ctx.mock_calls.index(call.session.save_from_browser(br)) < ctx.mock_calls.index(
             call.goto(f"{ns.BASE_URL}/board", wait_until="domcontentloaded", timeout=25000)
         )
+
+
+def test_sanitize_storage_state_dedups_cf_and_stale_wildcard_cookies(tmp_path: Path) -> None:
+    now = 1_800_000_000.0
+    raw = {
+        "cookies": [
+            # 手动导入的泛域旧认证 Cookie（expires=-1, httpOnly=False）
+            {"name": "session", "value": "old_sess", "domain": ".nodeseek.com", "path": "/", "expires": -1, "httpOnly": False},
+            {"name": "smac", "value": "old_smac", "domain": ".nodeseek.com", "path": "/", "expires": -1, "httpOnly": False},
+            {"name": "fog", "value": "keep_fog", "domain": ".nodeseek.com", "path": "/", "expires": -1, "httpOnly": False},
+            # CHIPS Partitioned 导致的两条重复 cf_clearance + 瞬态 __cf_ob
+            {"name": "cf_clearance", "value": "cf_old", "domain": ".nodeseek.com", "path": "/", "expires": now + 100, "httpOnly": True},
+            {"name": "__cf_ob", "value": "ob_1", "domain": "www.nodeseek.com", "path": "/cdn-cgi/challenge-platform", "expires": -1},
+            # 浏览器真实重登下发的 host-only 新 Cookie
+            {"name": "session", "value": "new_sess", "domain": "www.nodeseek.com", "path": "/", "expires": now + 86400, "httpOnly": True},
+            {"name": "smac", "value": "new_smac", "domain": "www.nodeseek.com", "path": "/", "expires": now + 86400, "httpOnly": False},
+            {"name": "cf_clearance", "value": "cf_new", "domain": ".nodeseek.com", "path": "/", "expires": now + 3600, "httpOnly": True},
+            {"name": "__cf_ob", "value": "ob_2", "domain": "www.nodeseek.com", "path": "/cdn-cgi/challenge-platform", "expires": -1},
+            # 已过期 Cookie 应被清理
+            {"name": "expired_ck", "value": "dead", "domain": "www.nodeseek.com", "path": "/", "expires": now - 10},
+            # 兄弟子域合法同名 Cookie 绝不能被误合并
+            {"name": "acw_tc", "value": "v1", "domain": "captchaapi.115.com", "path": "/", "expires": now + 600},
+            {"name": "acw_tc", "value": "v2", "domain": "act.115.com", "path": "/", "expires": now + 600},
+            # 两个都有真实过期时间的父子域合法 Cookie 不应误删
+            {"name": "theme", "value": "dark", "domain": ".example.com", "path": "/", "expires": now + 600, "httpOnly": False},
+            {"name": "theme", "value": "light", "domain": "app.example.com", "path": "/", "expires": now + 600, "httpOnly": False},
+        ],
+        "origins": [{"origin": "https://www.nodeseek.com", "localStorage": []}],
+    }
+
+    cleaned = sanitize_storage_state(raw, now=now)
+    pairs = [(c["name"], c["domain"], c["value"]) for c in cleaned["cookies"]]
+    assert ("session", "www.nodeseek.com", "new_sess") in pairs
+    assert ("session", ".nodeseek.com", "old_sess") not in pairs
+    assert ("smac", "www.nodeseek.com", "new_smac") in pairs
+    assert ("smac", ".nodeseek.com", "old_smac") not in pairs
+    assert ("fog", ".nodeseek.com", "keep_fog") in pairs
+    assert ("cf_clearance", ".nodeseek.com", "cf_new") in pairs
+    assert ("cf_clearance", ".nodeseek.com", "cf_old") not in pairs
+    assert all(name != "__cf_ob" for name, _, _ in pairs)
+    assert all(name != "expired_ck" for name, _, _ in pairs)
+    assert ("acw_tc", "captchaapi.115.com", "v1") in pairs
+    assert ("acw_tc", "act.115.com", "v2") in pairs
+    assert ("theme", ".example.com", "dark") in pairs
+    assert ("theme", "app.example.com", "light") in pairs
+    assert cleaned["origins"] == raw["origins"]
+
+    # 文件原地净化幂等性验证
+    st_file = tmp_path / "storage_state.json"
+    st_file.write_text(json.dumps(raw), encoding="utf-8")
+    assert sanitize_storage_state_file(st_file) is True
+    assert sanitize_storage_state_file(st_file) is False
+
+
+def test_turnstile_clears_stale_cf_cookies_on_interstitial(monkeypatch) -> None:
+    log = _DummyLog()
+    solvers = Solvers(log)
+    clock = {"t": 200.0}
+    monkeypatch.setattr("orbit_sdk.solvers.time.monotonic", lambda: clock["t"])
+    monkeypatch.setattr("orbit_sdk.solvers.time.sleep", lambda s: clock.__setitem__("t", clock["t"] + s))
+
+    cleared_names: list[str] = []
+    cookies_store = [{"name": "cf_clearance", "value": "stale_non_partitioned"}, {"name": "__cf_ob", "value": "old_ob"}]
+
+    class InterstitialWithStaleCfPage:
+        url = "https://www.nodeseek.com/board"
+        viewport_size = {"width": 1280, "height": 860}
+        main_frame = object()
+        frames = [main_frame]
+        mouse = SimpleNamespace(move=lambda _x, _y: None, click=lambda _x, _y: None)
+
+        def __init__(self) -> None:
+            self.clicks = 0
+            self.context = SimpleNamespace(
+                cookies=lambda _urls=None: list(cookies_store),
+                clear_cookies=self._clear_cookies,
+            )
+
+        def _clear_cookies(self, *, name: str) -> None:
+            cleared_names.append(name)
+            cookies_store[:] = [c for c in cookies_store if c["name"] != name]
+
+        def evaluate(self, script: str, arg: Any = None) -> Any:
+            if script == _TURNSTILE_BOX_JS:
+                self.clicks += 1
+                cookies_store.append({"name": "cf_clearance", "value": "fresh_partitioned"})
+                return {"x": 192.0, "y": 280.0, "width": 300.0, "height": 65.0, "via": "shadow-host-zero"}
+            if self.clicks >= 1:
+                return {"isChallenge": False, "isHardBlock": False, "inputCount": 0, "tokenLen": 0}
+            return {"isChallenge": True, "isHardBlock": False, "inputCount": 1, "tokenLen": 0}
+
+    assert solvers.turnstile(InterstitialWithStaleCfPage(), timeout=30.0) is True
+    assert cleared_names == ["cf_clearance", "__cf_ob"]
+    assert [c["value"] for c in cookies_store] == ["fresh_partitioned"]
+    assert any("清理失效的旧 cf_clearance" in m for m in log.infos)

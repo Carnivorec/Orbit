@@ -235,3 +235,169 @@ def test_api_auth_isolation_and_full_lifecycle(tmp_path: Path) -> None:
         assert "Cookie" in rescued["slot_tag"]
         assert client.post(f"/api/jobs/{job['id']}/rescue/qr/start", json={"app": "tv"}).status_code == 400
         assert client.post(f"/api/jobs/{job['id']}/rescue/2fa", json={"code": "123456"}).status_code == 400
+
+
+def test_cron_failure_auto_retries_and_recovers_without_spam_notify(tmp_path: Path) -> None:
+    cfg = _make_config(tmp_path)
+    counter = tmp_path / "attempt.txt"
+    (cfg.tasks_dir / "flaky.py").write_text(
+        "from pathlib import Path\n"
+        "from orbit_sdk import TaskResult\n"
+        'META = {"id": "flaky", "name": "波动任务", "default_engine": "http"}\n'
+        f'COUNTER = Path(r"{counter}")\n'
+        "def run(ctx):\n"
+        "    n = int(COUNTER.read_text()) + 1 if COUNTER.exists() else 1\n"
+        "    COUNTER.write_text(str(n))\n"
+        '    return TaskResult.failed("临时网络抖动") if n == 1 else TaskResult.ok("重试后签到成功")\n',
+        encoding="utf-8",
+    )
+    app = create_app(cfg)
+    notified_calls: list[dict[str, object]] = []
+    app.state.notifier.dispatch_run_notification = lambda **kw: (notified_calls.append(kw) or True)  # type: ignore[method-assign]
+    app.state.engine.retry_backoff_seconds = (0.4, 0.4)
+
+    with TestClient(app) as client:
+        code, _ = app.state.auth.issue_one_time_token("login_code", ttl_sec=300)
+        client.post("/api/auth/recovery/login", json={"code": code}).raise_for_status()
+        job = client.post(
+            "/api/jobs",
+            json={"name": "波动实例", "plugin_id": "flaky", "cron": "0 8 29 2 *", "max_retries": 3},
+        ).raise_for_status().json()
+
+        assert client.portal is not None
+        client.portal.call(lambda: app.state.engine.trigger_job(job["id"], trigger="cron"))
+        for _ in range(80):
+            runs = client.get(f"/api/jobs/{job['id']}/runs").json()
+            if len(runs) >= 2 and runs[0]["status"] == "ok":
+                break
+            time.sleep(0.1)
+
+        runs = client.get(f"/api/jobs/{job['id']}/runs").json()
+        assert len(runs) == 2
+        assert [r["trigger"] for r in runs] == ["retry", "cron"]
+        assert runs[0]["status"] == "ok" and runs[1]["status"] == "failed"
+        assert any("自动重试" in ln for ln in runs[1]["logs"])
+        latest = client.get("/api/jobs").json()[0]
+        assert latest["status"] == "ok"
+        assert latest["consecutive_failures"] == 0
+        assert latest["retry_at"] is None
+        # 第一次失败走自动重试不发失败告警；第二次 ok 按默认 on_fail 策略（已被 mock 直接记录）只调用 1 次且状态为 ok
+        assert [c["status"] for c in notified_calls] == ["ok"]
+
+
+def test_cron_failure_exhausts_retries_and_notifies_once(tmp_path: Path) -> None:
+    cfg = _make_config(tmp_path)
+    (cfg.tasks_dir / "always_fail.py").write_text(
+        "from orbit_sdk import TaskResult\n"
+        'META = {"id": "always_fail", "name": "必败任务", "default_engine": "http"}\n'
+        'def run(ctx): return TaskResult.failed("站点超时")\n',
+        encoding="utf-8",
+    )
+    app = create_app(cfg)
+    notified_calls: list[dict[str, object]] = []
+    app.state.notifier.dispatch_run_notification = lambda **kw: (notified_calls.append(kw) or True)  # type: ignore[method-assign]
+    app.state.engine.retry_backoff_seconds = (0.3, 0.3)
+
+    with TestClient(app) as client:
+        code, _ = app.state.auth.issue_one_time_token("login_code", ttl_sec=300)
+        client.post("/api/auth/recovery/login", json={"code": code}).raise_for_status()
+        job = client.post(
+            "/api/jobs",
+            json={"name": "必败实例", "plugin_id": "always_fail", "cron": "0 8 29 2 *", "max_retries": 3},
+        ).raise_for_status().json()
+
+        assert client.portal is not None
+        client.portal.call(lambda: app.state.engine.trigger_job(job["id"], trigger="cron"))
+        for _ in range(100):
+            cur = client.get("/api/jobs").json()[0]
+            if cur["cooldown_reason"]:
+                break
+            time.sleep(0.1)
+
+        cur = client.get("/api/jobs").json()[0]
+        runs = client.get(f"/api/jobs/{job['id']}/runs").json()
+        assert len(runs) == 3
+        assert [r["trigger"] for r in runs] == ["retry", "retry", "cron"]
+        assert cur["consecutive_failures"] == 3
+        assert cur["retry_at"] is None
+        assert cur["cooldown_reason"] == "连续失败已达上限（3/3 次），已暂停调度：站点超时"
+        assert len(notified_calls) == 1
+        assert notified_calls[0]["status"] == "failed"
+        assert "连续失败已达上限（3/3 次）" in str(notified_calls[0]["summary"])
+
+
+def test_cron_rate_limit_skips_auto_retry_and_cancel_on_disable(tmp_path: Path) -> None:
+    cfg = _make_config(tmp_path)
+    (cfg.tasks_dir / "rl.py").write_text(
+        "from orbit_sdk import TaskResult\n"
+        'META = {"id": "rl", "name": "限流任务", "default_engine": "http"}\n'
+        'def run(ctx): return TaskResult.failed("触发频率限制 (HTTP 429)")\n',
+        encoding="utf-8",
+    )
+    (cfg.tasks_dir / "slow_fail.py").write_text(
+        "from orbit_sdk import TaskResult\n"
+        'META = {"id": "slow_fail", "name": "慢重试任务", "default_engine": "http"}\n'
+        'def run(ctx): return TaskResult.failed("活动 id=429 提交超时")\n',
+        encoding="utf-8",
+    )
+    app = create_app(cfg)
+    notified_calls: list[dict[str, object]] = []
+    app.state.notifier.dispatch_run_notification = lambda **kw: (notified_calls.append(kw) or True)  # type: ignore[method-assign]
+    app.state.engine.retry_backoff_seconds = (300.0,)
+
+    with TestClient(app) as client:
+        code, _ = app.state.auth.issue_one_time_token("login_code", ttl_sec=300)
+        client.post("/api/auth/recovery/login", json={"code": code}).raise_for_status()
+
+        # 1) 429 限流不安排自动重试，立即告警
+        rl_job = client.post(
+            "/api/jobs",
+            json={"name": "限流实例", "plugin_id": "rl", "cron": "0 8 29 2 *", "max_retries": 3},
+        ).raise_for_status().json()
+        assert client.portal is not None
+        client.portal.call(lambda: app.state.engine.trigger_job(rl_job["id"], trigger="cron"))
+        for _ in range(60):
+            cur = next(j for j in client.get("/api/jobs").json() if j["id"] == rl_job["id"])
+            if cur["status"] != "running":
+                break
+            time.sleep(0.1)
+        assert cur["retry_at"] is None
+        assert app.state.engine.scheduler.get_job(f"retry:{rl_job['id']}") is None
+        assert len(notified_calls) == 1
+        runs_rl = client.get(f"/api/jobs/{rl_job['id']}/runs").json()
+        assert any("跳过本轮自动重试" in ln for ln in runs_rl[0]["logs"])
+
+        # 2) 普通错误进入自动重试队列，停用任务时立刻清理挂起的 retry 调度
+        sf_job = client.post(
+            "/api/jobs",
+            json={"name": "普通失败实例", "plugin_id": "slow_fail", "cron": "0 8 29 2 *", "max_retries": 3},
+        ).raise_for_status().json()
+        client.portal.call(lambda: app.state.engine.trigger_job(sf_job["id"], trigger="cron"))
+        for _ in range(60):
+            cur_sf = next(j for j in client.get("/api/jobs").json() if j["id"] == sf_job["id"])
+            if cur_sf["status"] != "running":
+                break
+            time.sleep(0.1)
+        assert cur_sf["retry_at"] is not None
+        assert cur_sf["next_run_at"] == cur_sf["retry_at"]
+        assert app.state.engine.scheduler.get_job(f"retry:{sf_job['id']}") is not None
+
+        disabled = client.patch(f"/api/jobs/{sf_job['id']}", json={"enabled": False}).raise_for_status().json()
+        assert disabled["retry_at"] is None
+        assert app.state.engine.scheduler.get_job(f"retry:{sf_job['id']}") is None
+
+        # 3) 挂起重试期间用户将 max_retries 下调至 <= consecutive_failures 时，同步取消挂起重试
+        sf2 = client.post(
+            "/api/jobs",
+            json={"name": "下调上限实例", "plugin_id": "slow_fail", "cron": "0 8 29 2 *", "max_retries": 3},
+        ).raise_for_status().json()
+        client.portal.call(lambda: app.state.engine.trigger_job(sf2["id"], trigger="cron"))
+        for _ in range(60):
+            cur2 = next(j for j in client.get("/api/jobs").json() if j["id"] == sf2["id"])
+            if cur2["status"] != "running":
+                break
+            time.sleep(0.1)
+        assert cur2["retry_at"] is not None
+        lowered = client.patch(f"/api/jobs/{sf2['id']}", json={"max_retries": 1}).raise_for_status().json()
+        assert lowered["retry_at"] is None
+        assert app.state.engine.scheduler.get_job(f"retry:{sf2['id']}") is None

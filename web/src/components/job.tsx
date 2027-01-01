@@ -75,7 +75,8 @@ export function Engine({ job }: { job: Job }) {
 export function next(job: Job) {
   if (!job.enabled) return '已停用'
   if (job.cooldown_reason) return '暂停调度'
-  return job.next_run_at?.replace(/^\d{4}-(\d\d)-(\d\d)[T ](\d\d:\d\d).*/, '$1/$2 $3') || '暂无计划'
+  const formatted = job.next_run_at?.replace(/^\d{4}-(\d\d)-(\d\d)[T ](\d\d:\d\d).*/, '$1/$2 $3') || '暂无计划'
+  return job.retry_at ? formatted + ' · 重试' : formatted
 }
 export const updateJobs = () => refresh('jobs', 'overview', 'history', 'record')
 export async function runJob(id: string) {

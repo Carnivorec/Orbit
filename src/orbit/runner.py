@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import random
+import re
 import secrets
 import shutil
 import sys
@@ -19,16 +20,44 @@ import httpx
 import psutil
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.date import DateTrigger
 
 from orbit_sdk.context import SessionStore
 from orbit_sdk.solvers import qr_login_115_finish, qr_login_115_poll, qr_login_115_start
 
 from .config import OrbitConfig
-from .db import OrbitDB, now_str
+from .db import RETRY_LIMIT_PREFIX, OrbitDB, now_str
 from .notify import NotificationService
 from .plugins import PluginRegistry
 
 CST = timezone(timedelta(hours=8))
+RETRY_BACKOFF_SECONDS: tuple[int, ...] = (300, 900, 1800, 3600)
+_HTTP_429_RE = re.compile(r"(?:\b(?:http|status)\s*[:=]?\s*429\b|\(429\)|\b429\s+too\s+many)", re.I)
+_NON_RETRYABLE_MARKERS = (
+    "频率限制",
+    "rate limit",
+    "too many",
+    "尝试次数过多",
+    "明确封禁",
+    "have been blocked",
+    "error 1020",
+    "access denied",
+)
+
+
+def _format_delay_label(delay_sec: float) -> str:
+    sec = max(1, int(round(delay_sec)))
+    if sec < 60:
+        return f"{sec} 秒"
+    if sec % 60 == 0:
+        return f"{sec // 60} 分钟"
+    return f"{sec / 60:.1f} 分钟"
+
+
+def _is_non_retryable_summary(summary: str) -> bool:
+    text = summary or ""
+    low = text.lower()
+    return bool(_HTTP_429_RE.search(text)) or any(marker in low for marker in _NON_RETRYABLE_MARKERS)
 
 
 class EventBus:
@@ -76,6 +105,7 @@ class OrbitEngine:
         self._running_jobs: set[str] = set()
         self._qr_sessions: dict[str, dict[str, Any]] = {}
         self._bg_tasks: set[asyncio.Task[Any]] = set()
+        self.retry_backoff_seconds: tuple[float, ...] = RETRY_BACKOFF_SECONDS
 
     def start(self) -> None:
         self.sync_schedules()
@@ -106,27 +136,60 @@ class OrbitEngine:
             "orbit_mb": int(proc.memory_info().rss / (1024 * 1024)),
         }
 
-    def get_next_run_map(self) -> dict[str, str]:
+    def get_retry_run_map(self) -> dict[str, str]:
         out: dict[str, str] = {}
         if not self.scheduler.running:
             return out
         for sj in self.scheduler.get_jobs():
-            if sj.id.startswith("job:") and sj.next_run_time:
-                jid = sj.id[4:]
+            if sj.id.startswith("retry:") and sj.next_run_time:
+                jid = sj.id[6:]
                 out[jid] = sj.next_run_time.strftime("%Y-%m-%d %H:%M:%S")
         return out
+
+    def get_next_run_map(self) -> dict[str, str]:
+        out: dict[str, str] = {}
+        if not self.scheduler.running:
+            return out
+        earliest: dict[str, datetime] = {}
+        for sj in self.scheduler.get_jobs():
+            if not sj.next_run_time:
+                continue
+            if sj.id.startswith("job:"):
+                jid = sj.id[4:]
+            elif sj.id.startswith("retry:"):
+                jid = sj.id[6:]
+            else:
+                continue
+            prev = earliest.get(jid)
+            if prev is None or sj.next_run_time.timestamp() < prev.timestamp():
+                earliest[jid] = sj.next_run_time
+        for jid, dt in earliest.items():
+            out[jid] = dt.strftime("%Y-%m-%d %H:%M:%S")
+        return out
+
+    def cancel_retry(self, job_id: str) -> None:
+        if not self.scheduler.running:
+            return
+        try:
+            if self.scheduler.get_job(f"retry:{job_id}") is not None:
+                self.scheduler.remove_job(f"retry:{job_id}")
+        except Exception:
+            pass
 
     def sync_schedules(self) -> None:
         for sj in list(self.scheduler.get_jobs()):
             if sj.id.startswith("job:") or sj.id == "system:daily_digest":
                 self.scheduler.remove_job(sj.id)
 
+        active_jobs: dict[str, dict[str, Any]] = {}
+        cron_next_ts: dict[str, float] = {}
         for job in self.db.list_jobs():
+            active_jobs[job["id"]] = job
             if not job["enabled"] or job.get("cooldown_reason"):
                 continue
             try:
                 trigger = CronTrigger.from_crontab(job["cron"], timezone=self.config.timezone)
-                self.scheduler.add_job(
+                added = self.scheduler.add_job(
                     self._scheduled_fire,
                     trigger=trigger,
                     id=f"job:{job['id']}",
@@ -134,8 +197,32 @@ class OrbitEngine:
                     replace_existing=True,
                     max_instances=1,
                 )
+                if added and added.next_run_time:
+                    cron_next_ts[job["id"]] = added.next_run_time.timestamp()
             except Exception:
                 continue
+
+        # 清理已失效（已删除/停用/冷却/已重置或达到失败上限/晚于下次正常 Cron）的挂起重试任务
+        for sj in list(self.scheduler.get_jobs()):
+            if not sj.id.startswith("retry:"):
+                continue
+            jid = sj.id[6:]
+            j = active_jobs.get(jid)
+            failures = int(j.get("consecutive_failures") or 0) if j else 0
+            limit = int(j.get("max_retries") or 1) if j else 1
+            if (
+                not j
+                or not j["enabled"]
+                or j.get("cooldown_reason")
+                or failures <= 0
+                or failures >= limit
+                or not sj.next_run_time
+                or (jid in cron_next_ts and sj.next_run_time.timestamp() >= cron_next_ts[jid])
+            ):
+                try:
+                    self.scheduler.remove_job(sj.id)
+                except Exception:
+                    pass
 
         # 注册每日合并晨报任务
         notify_cfg = self.db.get_notifications_raw()
@@ -168,6 +255,42 @@ class OrbitEngine:
                 return
         self.trigger_job(job_id, trigger="cron")
 
+    async def _retry_fire(self, job_id: str) -> None:
+        job = self.db.get_job(job_id)
+        if not job:
+            return
+        failures = int(job.get("consecutive_failures") or 0)
+        limit = int(job.get("max_retries") or 1)
+        if (
+            not job["enabled"]
+            or job.get("cooldown_reason")
+            or failures <= 0
+            or failures >= limit
+            or job_id in self._running_jobs
+        ):
+            return
+        self.trigger_job(job_id, trigger="retry")
+
+    def _schedule_retry(self, job_id: str, failures: int) -> tuple[str | None, float]:
+        if not self.scheduler.running or not self.retry_backoff_seconds:
+            return None, 0.0
+        idx = min(max(0, failures - 1), len(self.retry_backoff_seconds) - 1)
+        delay = float(self.retry_backoff_seconds[idx])
+        run_at = datetime.now(tz=CST) + timedelta(seconds=delay)
+        cron_job = self.scheduler.get_job(f"job:{job_id}")
+        if cron_job and cron_job.next_run_time and run_at.timestamp() >= cron_job.next_run_time.timestamp():
+            return None, 0.0
+        added = self.scheduler.add_job(
+            self._retry_fire,
+            trigger=DateTrigger(run_date=run_at, timezone=self.config.timezone),
+            id=f"retry:{job_id}",
+            kwargs={"job_id": job_id},
+            replace_existing=True,
+            max_instances=1,
+        )
+        planned = added.next_run_time if added and added.next_run_time else run_at
+        return planned.strftime("%Y-%m-%d %H:%M:%S"), delay
+
     def trigger_job(self, job_id: str, *, trigger: str = "manual") -> dict[str, Any]:
         job = self.db.get_job(job_id)
         if not job:
@@ -180,6 +303,7 @@ class OrbitEngine:
         if job_id in self._running_jobs:
             return {"run_id": job["latest_run_id"], "queued": True, "position": 0}
 
+        self.cancel_retry(job_id)
         self._running_jobs.add(job_id)
         run_id = self.db.create_run(job_id=job_id, trigger=trigger)
         queued = False
@@ -190,12 +314,12 @@ class OrbitEngine:
             pos = len(self._queued_browsers)
             self.bus.publish("queue_updated", self.get_queue_snapshot())
 
-        task = asyncio.create_task(self._execute_job(job_id, run_id, plugin.id))
+        task = asyncio.create_task(self._execute_job(job_id, run_id, plugin.id, trigger=trigger))
         self._bg_tasks.add(task)
         task.add_done_callback(self._bg_tasks.discard)
         return {"run_id": run_id, "queued": queued, "position": pos}
 
-    async def _execute_job(self, job_id: str, run_id: str, plugin_id: str) -> None:
+    async def _execute_job(self, job_id: str, run_id: str, plugin_id: str, *, trigger: str = "manual") -> None:
         t0 = time.monotonic()
         logs: list[str] = []
         job = self.db.get_job(job_id)
@@ -313,15 +437,6 @@ class OrbitEngine:
             shot = str(result_obj.get("screenshot") or "")
             slot_tag = result_obj.get("slot_tag")
 
-            notified = await asyncio.to_thread(
-                self.notifier.dispatch_run_notification,
-                job=job,
-                status=st,
-                summary=summary,
-                duration_sec=dur,
-                screenshot_path=shot,
-            )
-
             cooldown_reason = self.db.finish_run(
                 run_id=run_id,
                 job_id=job_id,
@@ -332,8 +447,67 @@ class OrbitEngine:
                 screenshot_path=shot,
                 cooldown_reason=summary if result_obj.get("cooldown") else None,
                 slot_tag=slot_tag,
-                notified=notified,
+                notified=False,
             )
+
+            latest_job = self.db.get_job(job_id)
+            if latest_job is None:
+                self.cancel_retry(job_id)
+                self.bus.publish("run_finished", {"job_id": job_id, "run_id": run_id, "status": st, "summary": summary})
+                return
+
+            retry_at: str | None = None
+            logs_updated = False
+            failures = int(latest_job.get("consecutive_failures") or 0)
+            max_retries = int(latest_job.get("max_retries") or 1)
+            if st in ("ok", "partial") or cooldown_reason:
+                self.cancel_retry(job_id)
+            elif (
+                trigger in ("cron", "retry")
+                and st in ("failed", "timeout")
+                and latest_job.get("enabled")
+                and 0 < failures < max_retries
+            ):
+                if _is_non_retryable_summary(summary):
+                    line = f"{now_str()[11:]} [WARN] 命中频率限制或明确封禁信号，跳过本轮自动重试（失败 {failures}/{max_retries}）"
+                    logs.append(line)
+                    logs_updated = True
+                    self.bus.publish("run_log", {"job_id": job_id, "run_id": run_id, "line": line})
+                else:
+                    retry_at, delay_sec = self._schedule_retry(job_id, failures)
+                    if retry_at:
+                        delay_label = _format_delay_label(delay_sec)
+                        line = (
+                            f"{now_str()[11:]} [INFO] 将在 {delay_label} 后自动重试"
+                            f"（第 {failures}/{max_retries} 次失败，计划 {retry_at[11:16]}）"
+                        )
+                        logs.append(line)
+                        logs_updated = True
+                        self.bus.publish("run_log", {"job_id": job_id, "run_id": run_id, "line": line})
+
+            notified = False
+            if retry_at is None:
+                notify_summary = (
+                    cooldown_reason
+                    if cooldown_reason and cooldown_reason.startswith(RETRY_LIMIT_PREFIX)
+                    else summary
+                )
+                notified = await asyncio.to_thread(
+                    self.notifier.dispatch_run_notification,
+                    job=latest_job,
+                    status=st,
+                    summary=notify_summary,
+                    duration_sec=dur,
+                    screenshot_path=shot,
+                )
+
+            if logs_updated or notified:
+                self.db.update_run_post_actions(
+                    run_id,
+                    logs=logs if logs_updated else None,
+                    notified=True if notified else None,
+                )
+
             if cooldown_reason:
                 self.sync_schedules()
             self.bus.publish("run_finished", {"job_id": job_id, "run_id": run_id, "status": st, "summary": summary})
@@ -489,7 +663,7 @@ class OrbitEngine:
 
         default_domains = {
             "115_anniversary": ".115.com",
-            "nodeseek": ".nodeseek.com",
+            "nodeseek": "www.nodeseek.com",
             "dian115": ".dian115.com",
             "hhpt": ".hhanclub.top",
             "ehentai": ".e-hentai.org",

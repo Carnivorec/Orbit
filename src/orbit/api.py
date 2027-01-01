@@ -181,9 +181,14 @@ def create_app(config: OrbitConfig | None = None) -> FastAPI:
             raise HTTPException(status_code=401, detail="未登录或会话已过期")
         return tok or ""
 
-    def enrich_job(job: dict[str, Any], next_map: dict[str, str]) -> dict[str, Any]:
+    def enrich_job(
+        job: dict[str, Any],
+        next_map: dict[str, str],
+        retry_map: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
         pl = plugins.get(job["plugin_id"])
         next_run = next_map.get(job["id"], "等待下次调度")
+        retry_at = (retry_map or {}).get(job["id"]) if job["enabled"] and not job.get("cooldown_reason") else None
         if not job["enabled"]:
             next_run = "已停用"
         elif reason := job.get("cooldown_reason"):
@@ -195,6 +200,7 @@ def create_app(config: OrbitConfig | None = None) -> FastAPI:
             "engine": pl.default_engine if pl else "http",
             "interactive_auth": pl.interactive_auth if pl else ["cookie"],
             "next_run_at": next_run,
+            "retry_at": retry_at,
         }
 
     # ---------- Health ----------
@@ -319,7 +325,8 @@ def create_app(config: OrbitConfig | None = None) -> FastAPI:
     @app.get("/api/jobs", dependencies=[Depends(require_auth)])
     async def list_jobs() -> list[dict[str, Any]]:
         next_map = engine.get_next_run_map()
-        return [enrich_job(j, next_map) for j in db.list_jobs()]
+        retry_map = engine.get_retry_run_map()
+        return [enrich_job(j, next_map, retry_map) for j in db.list_jobs()]
 
     @app.post("/api/jobs", dependencies=[Depends(require_auth)])
     async def create_job(body: JobCreateReq) -> dict[str, Any]:
@@ -340,7 +347,7 @@ def create_app(config: OrbitConfig | None = None) -> FastAPI:
         )
         engine.sync_schedules()
         engine.bus.publish("job_updated", {"job_id": created["id"]})
-        return enrich_job(created, engine.get_next_run_map())
+        return enrich_job(created, engine.get_next_run_map(), engine.get_retry_run_map())
 
     @app.patch("/api/jobs/{job_id}", dependencies=[Depends(require_auth)])
     async def update_job(job_id: str, body: JobUpdateReq) -> dict[str, Any]:
@@ -352,7 +359,7 @@ def create_app(config: OrbitConfig | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="任务实例不存在")
         engine.sync_schedules()
         engine.bus.publish("job_updated", {"job_id": job_id})
-        return enrich_job(updated, engine.get_next_run_map())
+        return enrich_job(updated, engine.get_next_run_map(), engine.get_retry_run_map())
 
     @app.delete("/api/jobs/{job_id}", dependencies=[Depends(require_auth)])
     async def delete_job(job_id: str) -> dict[str, Any]:

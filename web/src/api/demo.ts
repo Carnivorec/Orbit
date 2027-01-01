@@ -224,7 +224,7 @@ export const simulation: Client = {
     const count = (s: Status) => jobs.filter((j) => j.status === s).length
     return {
       ...session,
-      version: '0.1.2',
+      version: '0.1.3',
       server_time: time(),
       host_memory: { used_mb: 1920, total_mb: 3890, orbit_mb: 64 },
       browser_queue: {

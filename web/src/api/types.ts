@@ -67,6 +67,7 @@ export interface Job extends Omit<JobDraft, 'secrets'> {
   secret_keys: string[]
   last_run_at: string | null
   next_run_at: string | null
+  retry_at?: string | null
   last_duration_sec: number | null
   summary: string
   streak_7d: { date: string; status: Status }[]

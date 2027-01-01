@@ -27,6 +27,9 @@ function issueLabel(job: Job) {
     return '已暂停 · 需介入'
   }
   if (job.status === 'need_action') return qr ? '需介入 · 扫码恢复' : '需人工介入'
+  if (job.retry_at) {
+    return '待自动重试' + (job.latest_screenshot_url ? ' · 查看截图' : ' · 查看日志')
+  }
   return (job.status === 'timeout' ? '执行超时' : '执行失败') +
     (job.latest_screenshot_url ? ' · 查看截图' : ' · 查看日志')
 }

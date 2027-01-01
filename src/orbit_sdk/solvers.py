@@ -362,6 +362,24 @@ class Solvers:
             return ""
 
     @staticmethod
+    def _clear_stale_cf_cookies(page: Any) -> bool:
+        """进入全屏 CF 挑战页时清理已失效的旧 cf_clearance / __cf_ob，避免 CHIPS Partitioned 槽位分裂成双 Cookie。"""
+        ctx = getattr(page, "context", None)
+        clear_fn = getattr(ctx, "clear_cookies", None)
+        if not callable(clear_fn):
+            return False
+        cleared = False
+        for ck_name in ("cf_clearance", "__cf_ob"):
+            try:
+                clear_fn(name=ck_name)
+                cleared = True
+            except TypeError:
+                return False
+            except Exception:
+                continue
+        return cleared
+
+    @staticmethod
     def _has_cf_frame(page: Any) -> bool:
         main_frame = getattr(page, "main_frame", None)
         for frame in getattr(page, "frames", []):
@@ -445,6 +463,7 @@ class Solvers:
         init_clearance = self._get_cf_clearance(page)
         fresh_clearance_at: float | None = None
         recovered = False
+        cleared_stale_cf = False
 
         while time.monotonic() < deadline:
             try:
@@ -458,6 +477,13 @@ class Solvers:
             if state.get("isHardBlock"):
                 self._log.warn("检测到 Cloudflare WAF 明确封禁页（非可解验证），提前终止等待")
                 return False
+
+            if state["isChallenge"] and not cleared_stale_cf and init_clearance:
+                cleared_stale_cf = True
+                if self._clear_stale_cf_cookies(page):
+                    init_clearance = self._get_cf_clearance(page)
+                    fresh_clearance_at = None
+                    self._log.info("检测到全屏安全验证，已清理失效的旧 cf_clearance 避免新旧冲突")
 
             if state["tokenLen"] > 20 and not state["isChallenge"]:
                 self._log.info(f"Turnstile 验证通过 (token_len={state['tokenLen']})")

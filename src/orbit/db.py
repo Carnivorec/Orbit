@@ -597,10 +597,31 @@ class OrbitDB:
             con.execute(f"UPDATE jobs SET {', '.join(job_fields)} WHERE id=?", job_vals)
             return cooldown_reason
 
+    def update_run_post_actions(
+        self,
+        run_id: str,
+        *,
+        logs: list[str] | None = None,
+        notified: bool | None = None,
+    ) -> None:
+        fields: list[str] = []
+        vals: list[Any] = []
+        if logs is not None:
+            fields.append("logs_json=?")
+            vals.append(json.dumps(logs, ensure_ascii=False))
+        if notified is not None:
+            fields.append("notified=?")
+            vals.append(1 if notified else 0)
+        if not fields:
+            return
+        vals.append(run_id)
+        with self.tx() as con:
+            con.execute(f"UPDATE runs SET {', '.join(fields)} WHERE id=?", vals)
+
     def list_runs(self, job_id: str, *, limit: int = 20) -> list[dict[str, Any]]:
         with self.tx() as con:
             rows = con.execute(
-                "SELECT * FROM runs WHERE job_id=? ORDER BY started_at DESC LIMIT ?",
+                "SELECT * FROM runs WHERE job_id=? ORDER BY started_at DESC, rowid DESC LIMIT ?",
                 (job_id, limit),
             ).fetchall()
         return [self._row_to_run(r) for r in rows]
